@@ -160,6 +160,7 @@ table.board{width:100%;min-width:1300px;table-layout:fixed;border-collapse:separ
 .rtbl td.el-cell{background:color-mix(in srgb,var(--el) 8%,transparent)}
 .rtbl td.el-cell input{border-color:color-mix(in srgb,var(--el) 65%,transparent);background:color-mix(in srgb,var(--el) 16%,#0a0407);color:color-mix(in srgb,var(--el) 35%,#fff)}
 .rtbl td.el-cell input:focus{border-color:var(--el);box-shadow:0 0 0 2px color-mix(in srgb,var(--el) 40%,transparent)}
+.badge{display:inline-block;min-width:18px;height:18px;line-height:18px;padding:0 5px;margin-left:6px;border-radius:999px;background:var(--red);color:#fff;font-size:11px;font-weight:700;text-align:center;vertical-align:middle}
 #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:5;background:var(--red);color:#fff;padding:9px 16px;border-radius:var(--r);opacity:0;transition:opacity .2s;pointer-events:none}
 #toast.on{opacity:1}
 @media(max-width:720px){.season-form{grid-template-columns:1fr 1fr}.season-form .wide{grid-column:1/-1}h1{font-size:28px}.logo{height:36px}}
@@ -220,6 +221,7 @@ const ELEMENTS = [
 ];
 const useFB = !!FIREBASE_CONFIG;
 let state = { seasons: [], current: null, bosses: [], applicants: [], notices: [], view: 'main', loaded: false,
+  noticeSeen: Number(localStorage.getItem(KEY+'-notice-seen'))||0,
   rushSeasons: [], rushCurrent: null, rushBosses: [], rushPlayers: [], rushSort: 'input' };
 let user = null, pendingRender = false;
 
@@ -361,6 +363,14 @@ function sortedEntries(b){
   return list;
 }
 
+function markSeen(){
+  const m = state.notices.reduce((a,n)=>Math.max(a,n.at||0),0);
+  if(m > state.noticeSeen){ state.noticeSeen = m; localStorage.setItem(KEY+'-notice-seen', m); }
+}
+function noticeBadge(){
+  const n = state.view==='notice' ? 0 : state.notices.filter(x=>(x.at||0) > state.noticeSeen).length;
+  return n ? `<span class="badge" aria-label="새 공지 ${n}개">${n}</span>` : '';
+}
 function noticeHTML(){
   const adm = isAdmin();
   let h = `<section class="panel"><h2>공지사항</h2>`;
@@ -433,7 +443,7 @@ function bossHTML(b, edit){
 const HELP = `<section class="panel help"><h2>항목 설명</h2><dl>
   <dt>시즌</dt><dd>시즌별로 기록이 따로 저장돼요. 위쪽 탭/‹ › 로 이동하고, 새 시즌은 관리자(구글 로그인)만 만들고 삭제할 수 있어요. 시즌을 삭제하면 그 시즌의 모든 기록이 함께 지워져요.</dd>
   <dt>공략조 신청</dt><dd>이름을 입력해 신청하면 아래 칩으로 표시돼요(가나다순, 중복 불가). 칩의 ×로 신청을 취소할 수 있고, 신청한 이름은 닉네임 자동완성에도 쓰여요.</dd>
-  <dt>공지사항</dt><dd>상단 ‘공지사항’ 탭에서 확인해요. 공지는 관리자(구글 로그인)만 등록·삭제할 수 있어요.</dd>
+  <dt>공지사항</dt><dd>상단 ‘공지사항’ 탭에서 확인해요. 새 공지가 올라오면 탭에 빨간 숫자 알림이 떠요. 공지는 관리자(구글 로그인)만 등록·삭제할 수 있어요.</dd>
   <dt>랩쳐 유형</dt><dd>랩쳐를 추가할 때 로드·타일런트·헬레틱 중 유형을 고르고, 카드에서도 바꿀 수 있어요.</dd>
   <dt>디스코드</dt><dd>한잔 디스코드 가입은 필수예요. 맨 아래 버튼을 누르면 바로 이동해요.</dd>
   <dt>보스 추가</dt><dd>랩쳐 이름과 속성(풍압·전격·철갑·수냉·작열)을 골라 추가하면 해당 속성 열에 랩쳐 카드가 생겨요.</dd>
@@ -448,6 +458,7 @@ const HELP = `<section class="panel help"><h2>항목 설명</h2><dl>
 const KEEP = ['rName','rStart','rEnd','rBossName','noticeText','applicantName','bossName','sName','sStart','sEnd'];
 function render(){
   const edit = canEdit(), s = season();
+  if(state.view==='notice') markSeen();
   const act = document.activeElement;
   const keep = {}; KEEP.forEach(id=>{ const el=document.getElementById(id); if(el) keep[id]=el.value; });
   const focusId = act && KEEP.includes(act.id) ? act.id : null;
@@ -456,7 +467,7 @@ function render(){
   $('#tools').innerHTML = useFB ? (user ? `<button data-act="logout">관리자 로그아웃</button>` : `<button data-act="login">관리자 로그인</button>`)
     : `<button data-act="export">내보내기</button><button data-act="import">가져오기</button>`;
 
-  let h = `<div class="view-nav"><button class="tab" data-act="view" data-v="main" aria-current="${state.view==='main'}">유니온 레이드</button><button class="tab" data-act="view" data-v="rush" aria-current="${state.view==='rush'}">레이드 러시 (임시)</button><button class="tab" data-act="view" data-v="notice" aria-current="${state.view==='notice'}">공지사항${state.notices.length?` (${state.notices.length})`:''}</button></div>`;
+  let h = `<div class="view-nav"><button class="tab" data-act="view" data-v="main" aria-current="${state.view==='main'}">유니온 레이드</button><button class="tab" data-act="view" data-v="rush" aria-current="${state.view==='rush'}">레이드 러시 (임시)</button><button class="tab" data-act="view" data-v="notice" aria-current="${state.view==='notice'}">공지사항${noticeBadge()}</button></div>`;
   if(!useFB) h += `<p class="notice">Firebase 설정 전이라 이 브라우저에만 저장돼요. 코드 위쪽의 FIREBASE_CONFIG를 채우면 여러 명이 함께 쓸 수 있어요.</p>`;
   if(!state.loaded) h += `<div class="empty-msg">불러오는 중…</div>`;
 
@@ -624,28 +635,28 @@ const rushRank = b => state.rushPlayers.map(p=>({p,d:Number(p.dmg?.[b.id])||0}))
   .sort((x,y)=>y.d-x.d || (x.p.nick||'').localeCompare(y.p.nick||'','ko'));
 function rushStats(){
   return state.rushBosses.map(b=>{ const r = rushRank(b), sum = r.reduce((a,x)=>a+x.d,0);
-    return {b, n:r.length, max:r[0]?r[0].d:0, who:r[0]?r[0].p.nick:'', avg:r.length?Math.round(sum/r.length):0}; }).filter(x=>x.n>0);
+    return {b, n:r.length, sum, max:r[0]?r[0].d:0, who:r[0]?r[0].p.nick:'', avg:r.length?Math.round(sum/r.length):0}; }).filter(x=>x.n>0);
 }
 function statList(rows, key){
   const t = rows.slice().sort((a,b)=>b[key]-a[key]).slice(0,3);
   if(!t.length) return `<div class="empty-msg">딜량이 입력되면 표시돼요</div>`;
-  return `<ol class="stat-list">${t.map((x,i)=>`<li><span class="rank-n">${i+1}위</span><img class="el-icon sm" src="${elIcon(x.b.element)}" alt=""><span class="rank-nick">${esc(x.b.name)}${key==='max'&&x.who?` <em class="muted">${esc(x.who)}</em>`:''}</span><b class="rank-d">${fmtDmg(x[key])}</b></li>`).join('')}</ol>`;
+  return `<ol class="stat-list">${t.map((x,i)=>`<li><span class="rank-n">${i+1}위</span><img class="el-icon sm" src="${elIcon(x.b.element)}" alt=""><span class="rank-nick">${esc(x.b.name)} <em class="muted">${x.n}명</em></span><b class="rank-d">${fmtDmg(x[key])}</b></li>`).join('')}</ol>`;
 }
 const rushStatsHTML = () => { const rows = rushStats();
-  return `<div class="stat-grid"><div><h3>최고 딜량 보스 TOP 3</h3>${statList(rows,'max')}</div><div><h3>평균 딜량 높은 보스 TOP 3</h3>${statList(rows,'avg')}</div></div>`; };
+  return `<div class="stat-grid"><div><h3>최고 딜량 보스 TOP 3 <small class="muted">(보스별 최종 합산 딜량)</small></h3>${statList(rows,'sum')}</div><div><h3>평균 딜량 높은 보스 TOP 3 <small class="muted">(합산 ÷ 참여 인원)</small></h3>${statList(rows,'avg')}</div></div>`; };
 function rushPickInfoHTML(){
   const s = rushSeason(), b = s && state.rushBosses.find(x=>x.id===s.picked);
   if(!b) return `<div class="muted">지정된 보스가 없어요</div>`;
   const x = rushStats().find(r=>r.b.id===b.id);
   return `<div class="picked-name"><img class="el-icon" src="${elIcon(b.element)}" alt="">${esc(b.name)}${b.rtype?` <span class="muted">${esc(b.rtype)}</span>`:''}</div>
-    <div class="muted">${x?`참여 ${x.n}명 · 최고 ${fmtDmg(x.max)} (${esc(x.who||'-')}) · 평균 ${fmtDmg(x.avg)}`:'아직 입력된 딜량이 없어요'}</div>`;
+    <div class="muted">${x?`참여 ${x.n}명 · 합산 ${fmtDmg(x.sum)} · 평균 ${fmtDmg(x.avg)}`:'아직 입력된 딜량이 없어요'}</div>`;
 }
 function rushBossCard(b){
   const r = rushRank(b), sum = r.reduce((a,x)=>a+x.d,0);
   return `<article class="boss" style="--el:${elColor(b.element)}">
     <div class="row" style="justify-content:space-between;flex-wrap:nowrap"><span class="boss-name">${esc(b.name)}</span><span class="muted">${esc(b.rtype||'')}</span>
       <button class="ghost danger" data-act="delRBoss" data-id="${b.id}" aria-label="보스 삭제">삭제</button></div>
-    <div class="muted" style="margin:4px 0 8px">참여 ${r.length}명 · 최고 ${r.length?fmtDmg(r[0].d):'-'} · 평균 ${r.length?fmtDmg(Math.round(sum/r.length)):'-'}</div>
+    <div class="muted" style="margin:4px 0 8px">참여 ${r.length}명 · 합산 ${r.length?fmtDmg(sum):'-'} · 평균 ${r.length?fmtDmg(Math.round(sum/r.length)):'-'}</div>
     ${r.length ? r.map((x,i)=>`<div class="rank-row ${i<15?'top15':''}"><span class="rank-n">${i+1}</span><span class="rank-nick">${esc(x.p.nick||'이름 없음')}</span><span class="rank-d">${fmtDmg(x.d)}</span></div>`).join('')
       : `<div class="empty-msg">딜량을 입력하면 순위가 표시돼요</div>`}</article>`;
 }
@@ -722,7 +733,7 @@ const RUSH_HELP = `<section class="panel help"><h2>레이드 러시 설명</h2><
   <dt>솔로 레이드 보스 추가</dt><dd>보스 이름과 속성(유형은 선택)을 골라 추가해요. 시즌당 최대 ${RUSH_MAX}마리까지예요.</dd>
   <dt>개인 딜량 등록</dt><dd>인원을 추가하고 보스별 딜량을 입력해요(단위: 억). 입력하면 속성별 보스 칸의 순위와 아래 통계에 바로 반영돼요. 정렬은 입력순·닉네임순이에요.</dd>
   <dt>속성별 보스 순위</dt><dd>각 보스 카드는 딜량이 큰 순서로 나열되고, 상위 15명은 강조 표시돼요.</dd>
-  <dt>TOP 3</dt><dd>보스별 최고 딜량 상위 3개와 평균 딜량(딜량을 입력한 인원 기준) 상위 3개를 보여줘요.</dd>
+  <dt>TOP 3</dt><dd>보스별 최종 합산 딜량(입력된 인원의 딜량 합) 상위 3개와, 합산을 참여 인원으로 나눈 평균 딜량 상위 3개를 보여줘요.</dd>
   <dt>지정 보스</dt><dd>관리자(구글 로그인)가 보스를 골라 적용하면 ‘레이드 러시 지정 보스’로 표시돼요.</dd>
 </dl></section>`;
 
@@ -918,7 +929,7 @@ document.addEventListener('click', async ev=>{
     if(!isAdmin()) return toast('관리자만 작성할 수 있어요');
     const text = $('#noticeText').value.trim(); if(!text) return toast('공지 내용을 입력해 주세요');
     const n = {id:uid(), text, at:Date.now()};
-    state.notices.unshift(n);
+    state.notices.unshift(n); state.noticeSeen = Math.max(state.noticeSeen, n.at); localStorage.setItem(KEY+'-notice-seen', state.noticeSeen);
     run(store.addNotice(n), ()=>{ state.notices = state.notices.filter(x=>x!==n); render(); });
     $('#noticeText').value = '';
   }
