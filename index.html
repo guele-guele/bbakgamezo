@@ -139,6 +139,27 @@ table.board{width:100%;min-width:1300px;table-layout:fixed;border-collapse:separ
 .discord-link a{display:inline-block;padding:12px 26px;border-radius:var(--r);background:#5865F2;color:#fff;font-weight:700;text-decoration:none;box-shadow:0 0 14px rgba(88,101,242,.45)}
 .discord-link a:hover{filter:brightness(1.12)}
 .discord-link small{opacity:.85;font-weight:400}
+.rtbl{border-collapse:separate;border-spacing:0;min-width:100%}
+.rtbl th,.rtbl td{padding:4px;border-bottom:1px solid var(--line);white-space:nowrap}
+.rtbl th{font-size:12px;background:#150a0f;border-top:3px solid var(--el,var(--line));text-align:center}
+.rtbl input{min-width:96px;text-align:right}
+.rtbl td:first-child,.rtbl th:first-child{position:sticky;left:0;background:#150a0f;z-index:1}
+.rtbl td:first-child input{min-width:120px;text-align:left;font-weight:600}
+.rtbl .el-icon{height:20px;vertical-align:middle;margin-right:4px}
+.rank-row{display:flex;align-items:center;gap:6px;padding:3px 6px;border-radius:3px;font-size:13px}
+.rank-row.top15{background:rgba(255,180,94,.16);border-left:3px solid var(--dmg);font-weight:600}
+.rank-n{min-width:26px;color:var(--sub)}
+.rank-nick{flex:1;overflow:hidden;text-overflow:ellipsis}
+.rank-d{font-variant-numeric:tabular-nums;color:var(--dmg)}
+.stat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+.stat-grid h3,.picked h3{font-size:14px;margin:0 0 6px}
+.stat-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}
+.stat-list li{display:flex;align-items:center;gap:6px;padding:4px 6px;background:rgba(0,0,0,.28);border:1px solid var(--line)}
+.picked{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
+.picked-name{font-weight:700;font-size:16px;display:flex;align-items:center;gap:8px}
+.rtbl td.el-cell{background:color-mix(in srgb,var(--el) 8%,transparent)}
+.rtbl td.el-cell input{border-color:color-mix(in srgb,var(--el) 65%,transparent);background:color-mix(in srgb,var(--el) 16%,#0a0407);color:color-mix(in srgb,var(--el) 35%,#fff)}
+.rtbl td.el-cell input:focus{border-color:var(--el);box-shadow:0 0 0 2px color-mix(in srgb,var(--el) 40%,transparent)}
 #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:5;background:var(--red);color:#fff;padding:9px 16px;border-radius:var(--r);opacity:0;transition:opacity .2s;pointer-events:none}
 #toast.on{opacity:1}
 @media(max-width:720px){.season-form{grid-template-columns:1fr 1fr}.season-form .wide{grid-column:1/-1}h1{font-size:28px}.logo{height:36px}}
@@ -188,7 +209,8 @@ const KEY = 'bbakgamezo-v1';
 const CUR_KEY = 'bbakgamezo-current';
 const MAX_COMBO = Infinity;   // 조합 칸 개수 제한 없음
 const ADMIN_EMAILS = ['moonsh3653@gmail.com'];   // 공지 작성 가능한 구글 계정 (firestore.rules 와 동일하게)
-const RTYPES = ['헬레틱','로드','타일런트'];
+const RTYPES = ['로드','타일런트','헬레틱'];      // 유니온 레이드
+const RUSH_TYPES = ['타일런트','헬레틱','퀸'];   // 레이드 러시
 const ELEMENTS = [
   {k:'풍압', c:'#3fc46a', i:'icons/wind.webp'},
   {k:'전격', c:'#a766f2', i:'icons/electric.webp'},
@@ -197,15 +219,16 @@ const ELEMENTS = [
   {k:'작열', c:'#ec4a4f', i:'icons/fire.webp'},
 ];
 const useFB = !!FIREBASE_CONFIG;
-let state = { seasons: [], current: null, bosses: [], applicants: [], notices: [], view: 'main', loaded: false };
+let state = { seasons: [], current: null, bosses: [], applicants: [], notices: [], view: 'main', loaded: false,
+  rushSeasons: [], rushCurrent: null, rushBosses: [], rushPlayers: [], rushSort: 'input' };
 let user = null, pendingRender = false;
 
 const $ = s => document.querySelector(s);
 const uid = () => Math.random().toString(36).slice(2, 9);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt = n => (Number(n) || 0).toLocaleString('ko-KR');
-const fmtDmg = n => { n = Number(n)||0; return n>=1e8 ? (+(n/1e8).toFixed(4)).toLocaleString('ko-KR')+'억' : fmt(n); };
-const parseDmg = s => { s = String(s||''); const n = parseFloat(s.replace(/,/g,'').replace(/[^0-9.]/g,'')); if(!(n>0)) return 0; return Math.round(n*(/억/.test(s)?1e8:/만/.test(s)?1e4:1)); };
+const fmtDmg = n => (+((Number(n)||0)/1e8).toFixed(4)).toLocaleString('ko-KR')+'억';
+const parseDmg = s => { s = String(s||''); const n = parseFloat(s.replace(/,/g,'').replace(/[^0-9.]/g,'')); if(!(n>0)) return 0; const u = /만/.test(s) ? 1e4 : (/억/.test(s) || n<1e6) ? 1e8 : 1; return Math.round(n*u); };   // 숫자만 입력하면 억 단위
 const stackSum = b => (b.stack||[]).reduce((a,x)=>a+(Number(x.dmg)||0),0);
 const elColor = k => (ELEMENTS.find(e=>e.k===k) || ELEMENTS[0]).c;
 const elIcon = k => (ELEMENTS.find(e=>e.k===k) || ELEMENTS[0]).i;
@@ -247,6 +270,7 @@ const localStore = {
     state.seasons = local.seasons; state.loaded = true;
     const pick = local.seasons.find(s=>s.id===cur) || local.seasons[local.seasons.length-1];
     localStore.select(pick?.id || null);
+    rushLocal.init();
   },
   select(id){
     state.current = id;
@@ -280,6 +304,7 @@ const fbStore = {
     const a = app.initializeApp(FIREBASE_CONFIG);
     db = fs.getFirestore(a); auth = au.getAuth(a);
     au.onAuthStateChanged(auth, u => { user = u; renderSafe(); });
+    rushFB.init();
     fs.onSnapshot(fs.query(fs.collection(db,'notices'), fs.orderBy('at','desc')), snap => {
       state.notices = snap.docs.map(d=>({id:d.id, text:d.data().text||'', at:d.data().at||0})); renderSafe();
     }, err => console.error(err));
@@ -353,7 +378,7 @@ function sumHTML(b, edit){
   let left = hp;
   let h = `<div class="sumbox" data-drop="${b.id}">
     <div class="sum-title">랩쳐 잔여량 <span class="muted">(딜량을 끌어다 놓거나 ‘차감▸’)</span></div>
-    <input type="text" data-f="hp" value="${hp?fmtDmg(hp):''}" placeholder="랩쳐 체력 (예: 500억)" aria-label="랩쳐 체력" ${dis}>
+    <input type="text" data-f="hp" value="${hp?fmtDmg(hp):''}" placeholder="랩쳐 체력 (단위: 억)" aria-label="랩쳐 체력" ${dis}>
     <div class="hpbar"><i style="width:${pct}%"></i><span>${hp ? (rem>0 ? `남은 ${fmtDmg(rem)} · ${pct}%` : `처치! 초과 ${fmtDmg(used-hp)}`) : '체력을 입력하면 표시돼요'}</span></div>`;
   (b.stack||[]).forEach(x=>{
     left -= x.dmg;
@@ -381,7 +406,7 @@ function bossHTML(b, edit){
         <option value="dmg" ${b.sort==='dmg'?'selected':''}>딜량순</option>
       </select>
     </div>
-    <div class="total" style="margin-bottom:4px" data-tot="boss:${b.id}">합계 ${fmtDmg(bossTotal(b))}</div>${sumHTML(b, edit)}`;
+    ${sumHTML(b, edit)}`;
   if(!b.entries.length) h += `<div class="empty-msg">기록이 없어요</div>`;
   sortedEntries(b).forEach(e=>{
     h += `<div class="entry" data-e="${e.id}">
@@ -394,7 +419,7 @@ function bossHTML(b, edit){
       h += `<div class="combo" data-c="${i}">
         <div class="combo-top"><span>조합 ${i+1}</span><span>${edit?`<span class="grip" draggable="true" data-drag="${b.id}|${e.id}|${i}" title="끌어서 랩쳐 잔여량 칸에 놓기">⠿</span><button data-act="toStack" title="랩쳐 잔여량에 추가">차감▸</button>`:''}${edit&&e.combos.length>1?`<button data-act="delCombo" aria-label="조합 삭제">×</button>`:''}</span></div>
         <input type="text" data-f="combo" value="${esc(c.combo)}" placeholder="조합 입력" aria-label="조합" ${dis}>
-        <input type="text" inputmode="numeric" class="dmg" data-f="dmg" value="${c.dmg?fmtDmg(c.dmg):''}" placeholder="딜량 (예: 12.5억)" aria-label="딜량" ${dis}>
+        <input type="text" inputmode="numeric" class="dmg" data-f="dmg" value="${c.dmg?fmtDmg(c.dmg):''}" placeholder="딜량 (단위: 억)" aria-label="딜량" ${dis}>
         <textarea data-f="memo" rows="2" placeholder="기타 메모" aria-label="기타 메모" ${dis}>${esc(c.memo)}</textarea>
       </div>`;
     });
@@ -406,21 +431,21 @@ function bossHTML(b, edit){
 }
 
 const HELP = `<section class="panel help"><h2>항목 설명</h2><dl>
-  <dt>시즌</dt><dd>시즌별로 기록이 따로 저장돼요. 위쪽 탭/‹ › 로 이동하고, 이름·시작일·종료일을 넣어 새 시즌을 만들어요. 시즌을 삭제하면 그 시즌의 모든 기록이 함께 지워져요.</dd>
+  <dt>시즌</dt><dd>시즌별로 기록이 따로 저장돼요. 위쪽 탭/‹ › 로 이동하고, 새 시즌은 관리자(구글 로그인)만 만들고 삭제할 수 있어요. 시즌을 삭제하면 그 시즌의 모든 기록이 함께 지워져요.</dd>
   <dt>공략조 신청</dt><dd>이름을 입력해 신청하면 아래 칩으로 표시돼요(가나다순, 중복 불가). 칩의 ×로 신청을 취소할 수 있고, 신청한 이름은 닉네임 자동완성에도 쓰여요.</dd>
   <dt>공지사항</dt><dd>상단 ‘공지사항’ 탭에서 확인해요. 공지는 관리자(구글 로그인)만 등록·삭제할 수 있어요.</dd>
-  <dt>랩쳐 유형</dt><dd>랩쳐를 추가할 때 헬레틱·로드·타일런트 중 유형을 고르고, 카드에서도 바꿀 수 있어요.</dd>
+  <dt>랩쳐 유형</dt><dd>랩쳐를 추가할 때 로드·타일런트·헬레틱 중 유형을 고르고, 카드에서도 바꿀 수 있어요.</dd>
   <dt>디스코드</dt><dd>한잔 디스코드 가입은 필수예요. 맨 아래 버튼을 누르면 바로 이동해요.</dd>
-  <dt>랩쳐 추가</dt><dd>랩쳐 이름과 속성(풍압·전격·철갑·수냉·작열)을 골라 추가하면 해당 속성 열에 랩쳐 카드가 생겨요.</dd>
-  <dt>속성별 표</dt><dd>열 머리의 ‘랩쳐 수 · 합계’는 그 속성 랩쳐들의 딜량을 모두 더한 값이에요.</dd>
-  <dt>랩쳐 카드</dt><dd>이름·속성을 바꾸고, 정렬(입력순/닉네임순/딜량순)을 고를 수 있어요. ‘합계’는 카드 안 모든 인원의 딜량 합이에요.</dd>
+  <dt>보스 추가</dt><dd>랩쳐 이름과 속성(풍압·전격·철갑·수냉·작열)을 골라 추가하면 해당 속성 열에 랩쳐 카드가 생겨요.</dd>
+  <dt>속성별 표</dt><dd>속성별로 랩쳐 카드가 나뉘어 표시되고, 열 머리에 랩쳐 수가 표시돼요.</dd>
+  <dt>랩쳐 카드</dt><dd>이름·속성을 바꾸고, 정렬(입력순/닉네임순/딜량순)을 고를 수 있어요.</dd>
   <dt>인원 / 닉네임</dt><dd>한 사람의 기록 단위예요. 오른쪽 숫자는 그 사람의 조합 딜량 합이며, 끌어서 랩쳐 잔여량 칸에 놓을 수 있어요.</dd>
-  <dt>조합 / 딜량 / 메모</dt><dd>조합 칸은 개수 제한 없이 추가할 수 있어요. 딜량은 숫자 또는 ‘12.5억’처럼 입력하고, 1억 이상은 억 단위로 표시돼요. 메모에는 기타 내용을 적어요.</dd>
+  <dt>조합 / 딜량 / 메모</dt><dd>조합 칸은 개수 제한 없이 추가할 수 있어요. 딜량 단위는 억이에요. 숫자만 입력하면 억으로 처리돼요(예: 12.5 → 12.5억). 메모에는 기타 내용을 적어요.</dd>
   <dt>랩쳐 잔여량</dt><dd>랩쳐 체력(예: 500억)을 입력하고, 조합 옆 ⠿를 끌어다 놓거나 ‘차감▸’을 누르면 딜량만큼 체력이 깎여요. 남은 체력과 퍼센트가 표시되고 항목마다 차감 후 체력이 나와요. 추가 시점의 값이 복사되므로, 딜량을 고쳤다면 ×로 지우고 다시 추가해 주세요.</dd>
   <dt>자동 배정</dt><dd>남은 체력을 기준으로, 이 랩쳐에 기록된 인원 중 아직 합산에 없는 사람을 추천해 채워요. 딜량이 큰 순으로 고르되 마지막은 남은 체력을 채우는 가장 작은 딜량을 골라요.</dd>
   <dt>초기화</dt><dd>랩쳐 잔여량 목록을 비워요(랩쳐 체력 값은 유지).</dd>
 </dl></section>`;
-const KEEP = ['noticeText','applicantName','bossName','sName','sStart','sEnd'];
+const KEEP = ['rName','rStart','rEnd','rBossName','noticeText','applicantName','bossName','sName','sStart','sEnd'];
 function render(){
   const edit = canEdit(), s = season();
   const act = document.activeElement;
@@ -431,13 +456,13 @@ function render(){
   $('#tools').innerHTML = useFB ? (user ? `<button data-act="logout">관리자 로그아웃</button>` : `<button data-act="login">관리자 로그인</button>`)
     : `<button data-act="export">내보내기</button><button data-act="import">가져오기</button>`;
 
-  let h = `<div class="view-nav"><button class="tab" data-act="view" data-v="main" aria-current="${state.view!=='notice'}">메인</button><button class="tab" data-act="view" data-v="notice" aria-current="${state.view==='notice'}">공지사항${state.notices.length?` (${state.notices.length})`:''}</button></div>`;
+  let h = `<div class="view-nav"><button class="tab" data-act="view" data-v="main" aria-current="${state.view==='main'}">유니온 레이드</button><button class="tab" data-act="view" data-v="rush" aria-current="${state.view==='rush'}">레이드 러시 (임시)</button><button class="tab" data-act="view" data-v="notice" aria-current="${state.view==='notice'}">공지사항${state.notices.length?` (${state.notices.length})`:''}</button></div>`;
   if(!useFB) h += `<p class="notice">Firebase 설정 전이라 이 브라우저에만 저장돼요. 코드 위쪽의 FIREBASE_CONFIG를 채우면 여러 명이 함께 쓸 수 있어요.</p>`;
   if(!state.loaded) h += `<div class="empty-msg">불러오는 중…</div>`;
 
   /* 시즌 이동 */
   if(state.loaded && state.view==='notice') h += noticeHTML();
-  if(state.loaded && state.view!=='notice'){
+  if(state.loaded && state.view==='main'){
     const idx = state.seasons.findIndex(x=>x.id===state.current);
     h += `<section class="panel"><div class="season-nav">
       <button data-act="prevSeason" aria-label="이전 시즌" ${idx>0?'':'disabled'}>‹</button>
@@ -450,9 +475,10 @@ function render(){
       const days = (s.start && s.end) ? Math.round((new Date(s.end)-new Date(s.start))/86400000)+1 : null;
       h += `<div class="row" style="justify-content:space-between;margin-top:10px">
         <span class="muted">${esc(s.name)} · ${esc(s.start||'?')} ~ ${esc(s.end||'?')}${days>0?` (${days}일간)`:''}</span>
-        ${edit?`<button class="ghost danger" data-act="delSeason">시즌 삭제</button>`:''}</div>`;
+        ${isAdmin()?`<button class="ghost danger" data-act="delSeason">시즌 삭제</button>`:''}</div>`;
     }
-    if(edit) h += `<div class="season-form">
+    if(!isAdmin()) h += `<p class="muted" style="margin:10px 0 0">시즌은 관리자만 추가·삭제할 수 있어요.</p>`;
+    else h += `<div class="season-form">
         <div class="wide"><label for="sName">유니온 레이드 시즌</label><input type="text" id="sName" placeholder="예: 시즌 12"></div>
         <div><label for="sStart">시작일</label><input type="date" id="sStart"></div>
         <div><label for="sEnd">종료일</label><input type="date" id="sEnd"></div>
@@ -471,12 +497,12 @@ function render(){
     </section>`;
 
     /* 랩쳐 추가 (관리자) */
-    if(edit) h += `<section class="panel ${s?'':'locked'}"><h2>랩쳐 추가</h2>
+    if(edit) h += `<section class="panel ${s?'':'locked'}"><h2>보스 추가</h2>
       <div class="row" style="margin-top:10px">
         <input type="text" id="bossName" placeholder="랩쳐 이름" style="max-width:260px" ${s?'':'disabled'}>
         <select id="bossEl" style="width:auto" ${s?'':'disabled'}>${ELEMENTS.map(e=>`<option>${e.k}</option>`).join('')}</select>
         <select id="bossType" style="width:auto" aria-label="랩쳐 유형" ${s?'':'disabled'}>${RTYPES.map(t=>`<option>${t}</option>`).join('')}</select>
-        <button class="primary" data-act="addBoss" ${s?'':'disabled'}>랩쳐 추가</button>
+        <button class="primary" data-act="addBoss" ${s?'':'disabled'}>보스 추가</button>
       </div></section>`;
 
     /* 속성별 표 */
@@ -484,7 +510,7 @@ function render(){
       h += `<div class="board-scroll"><table class="board"><thead><tr>`;
       ELEMENTS.forEach(el=>{
         const list = state.bosses.filter(b=>b.element===el.k);
-        h += `<th style="--el:${el.c}"><span class="el-head"><img class="el-icon" src="${el.i}" alt="">${el.k}</span><small data-tot="col:${el.k}">랩쳐 ${list.length} · 합계 ${fmtDmg(list.reduce((a,b)=>a+bossTotal(b),0))}</small></th>`;
+        h += `<th style="--el:${el.c}"><span class="el-head"><img class="el-icon" src="${el.i}" alt="">${el.k}</span><small>랩쳐 ${list.length}</small></th>`;
       });
       h += `</tr></thead><tbody><tr>`;
       ELEMENTS.forEach(el=>{
@@ -495,7 +521,8 @@ function render(){
     }
     h += `<datalist id="names">${apps.map(a=>`<option value="${esc(a.name)}">`).join('')}</datalist>`;
   }
-  if(state.loaded && state.view!=='notice') h += HELP;
+  if(state.loaded && state.view==='main') h += HELP;
+  if(state.loaded && state.view==='rush') h += rushHTML() + RUSH_HELP;
   $('#app').innerHTML = h;
 
   KEEP.forEach(id=>{ const el=document.getElementById(id); if(el && keep[id]!=null) el.value = keep[id]; });
@@ -503,14 +530,14 @@ function render(){
 }
 function renderSafe(){
   const a = document.activeElement;
-  if(a && a.closest && a.closest('.board') && /INPUT|TEXTAREA|SELECT/.test(a.tagName)){ pendingRender = true; return; }
+  if(a && a.closest && a.closest('.board,.rush-input') && /INPUT|TEXTAREA|SELECT/.test(a.tagName)){ pendingRender = true; return; }
   render();
 }
 document.addEventListener('focusout', ()=>{
   if(!pendingRender) return;
   setTimeout(()=>{
     const a = document.activeElement;
-    if(a && a.closest && a.closest('.board') && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) return;
+    if(a && a.closest && a.closest('.board,.rush-input') && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) return;
     pendingRender = false; render();
   }, 0);
 });
@@ -522,6 +549,182 @@ function refreshTotals(){
     if(t==='col'){ const l=state.bosses.filter(b=>b.element===id); el.textContent=`랩쳐 ${l.length} · 합계 ${fmtDmg(l.reduce((a,b)=>a+bossTotal(b),0))}`; }
   });
 }
+
+/* ---------- 레이드 러시 ---------- */
+const RUSH_MAX = 12;
+const rushSeason = () => state.rushSeasons.find(s=>s.id===state.rushCurrent);
+const normRB = d => ({name:d.name||'', element:ELEMENTS.some(e=>e.k===d.element)?d.element:'풍압', rtype:RUSH_TYPES.includes(d.rtype)?d.rtype:'', created:d.created||0});
+const normRP = d => ({nick:d.nick||'', dmg:d.dmg||{}, created:d.created||0});
+const pTot = p => state.rushBosses.reduce((a,b)=>a+(Number(p.dmg?.[b.id])||0),0);
+
+const rl = { seasons: [] };
+const persistR = () => localStorage.setItem(KEY+'-rush', JSON.stringify({seasons:rl.seasons, current:state.rushCurrent}));
+const rushLocal = {
+  init(){
+    let cur = null;
+    try{ const d = JSON.parse(localStorage.getItem(KEY+'-rush')||'{}'); cur = d.current;
+      rl.seasons = (d.seasons||[]).map(s=>({id:s.id,name:s.name||'',start:s.start||'',end:s.end||'',picked:s.picked||'',
+        bosses:(s.bosses||[]).map(b=>({...normRB(b),id:b.id})), players:(s.players||[]).map(p=>({...normRP(p),id:p.id}))}));
+    }catch(e){}
+    state.rushSeasons = rl.seasons;
+    rushLocal.select((rl.seasons.find(s=>s.id===cur) || rl.seasons[rl.seasons.length-1])?.id || null);
+  },
+  select(id){
+    state.rushCurrent = id; const s = rl.seasons.find(x=>x.id===id);
+    state.rushBosses = s ? s.bosses : []; state.rushPlayers = s ? s.players : []; persistR();
+  },
+  addSeason(m){ rl.seasons.push({...m,picked:'',bosses:[],players:[]}); rl.seasons.sort(seasonSort); rushLocal.select(m.id); },
+  deleteSeason(id){ const i = rl.seasons.findIndex(s=>s.id===id); if(i>=0) rl.seasons.splice(i,1); rushLocal.select(rl.seasons[rl.seasons.length-1]?.id || null); },
+  saveBoss(){ persistR(); }, deleteBoss(){ persistR(); }, savePlayer(){ persistR(); }, deletePlayer(){ persistR(); }, setPicked(){ persistR(); }
+};
+let unsubRB, unsubRP;
+const rushFB = {
+  init(){
+    fb.onSnapshot(fb.collection(db,'rushSeasons'), snap => {
+      state.rushSeasons = snap.docs.map(d=>({id:d.id,name:d.data().name||'',start:d.data().start||'',end:d.data().end||'',picked:d.data().picked||''})).sort(seasonSort);
+      if(!state.rushSeasons.some(s=>s.id===state.rushCurrent)){
+        const saved = localStorage.getItem(CUR_KEY+'-rush');
+        rushFB.select((state.rushSeasons.find(s=>s.id===saved) || state.rushSeasons[state.rushSeasons.length-1])?.id || null);
+      }
+      renderSafe();
+    }, err => console.error(err));
+  },
+  select(id){
+    unsubRB && unsubRB(); unsubRP && unsubRP();
+    state.rushCurrent = id; state.rushBosses = []; state.rushPlayers = [];
+    if(!id) return;
+    localStorage.setItem(CUR_KEY+'-rush', id);
+    unsubRB = fb.onSnapshot(fb.collection(db,'rushSeasons',id,'bosses'), snap => {
+      const nb = snap.docs.map(d=>({...normRB(d.data()),id:d.id})).sort((a,b)=>a.created-b.created);
+      if(stable(nb) !== stable(state.rushBosses)){ state.rushBosses = nb; renderSafe(); }
+    });
+    unsubRP = fb.onSnapshot(fb.collection(db,'rushSeasons',id,'players'), snap => {
+      const np = snap.docs.map(d=>({...normRP(d.data()),id:d.id})).sort((a,b)=>a.created-b.created);
+      if(stable(np) !== stable(state.rushPlayers)){ state.rushPlayers = np; renderSafe(); }
+    });
+  },
+  addSeason(m){
+    state.rushSeasons.push(m); state.rushSeasons.sort(seasonSort); rushFB.select(m.id);
+    const {id,...rest} = m; return fb.setDoc(fb.doc(db,'rushSeasons',id), rest);
+  },
+  async deleteSeason(id){
+    const batch = fb.writeBatch(db);
+    for(const sub of ['bosses','players']){ const s = await fb.getDocs(fb.collection(db,'rushSeasons',id,sub)); s.forEach(d=>batch.delete(d.ref)); }
+    batch.delete(fb.doc(db,'rushSeasons',id)); await batch.commit();
+  },
+  saveBoss(b){ const {id,...rest} = b; return fb.setDoc(fb.doc(db,'rushSeasons',state.rushCurrent,'bosses',id), rest); },
+  deleteBoss(id){ return fb.deleteDoc(fb.doc(db,'rushSeasons',state.rushCurrent,'bosses',id)); },
+  savePlayer(p){ const {id,...rest} = p; return fb.setDoc(fb.doc(db,'rushSeasons',state.rushCurrent,'players',id), rest); },
+  deletePlayer(id){ return fb.deleteDoc(fb.doc(db,'rushSeasons',state.rushCurrent,'players',id)); },
+  setPicked(id){ return fb.setDoc(fb.doc(db,'rushSeasons',state.rushCurrent), {picked:id}, {merge:true}); }
+};
+const rushStore = useFB ? rushFB : rushLocal;
+
+const rushRank = b => state.rushPlayers.map(p=>({p,d:Number(p.dmg?.[b.id])||0})).filter(x=>x.d>0)
+  .sort((x,y)=>y.d-x.d || (x.p.nick||'').localeCompare(y.p.nick||'','ko'));
+function rushStats(){
+  return state.rushBosses.map(b=>{ const r = rushRank(b), sum = r.reduce((a,x)=>a+x.d,0);
+    return {b, n:r.length, max:r[0]?r[0].d:0, who:r[0]?r[0].p.nick:'', avg:r.length?Math.round(sum/r.length):0}; }).filter(x=>x.n>0);
+}
+function statList(rows, key){
+  const t = rows.slice().sort((a,b)=>b[key]-a[key]).slice(0,3);
+  if(!t.length) return `<div class="empty-msg">딜량이 입력되면 표시돼요</div>`;
+  return `<ol class="stat-list">${t.map((x,i)=>`<li><span class="rank-n">${i+1}위</span><img class="el-icon sm" src="${elIcon(x.b.element)}" alt=""><span class="rank-nick">${esc(x.b.name)}${key==='max'&&x.who?` <em class="muted">${esc(x.who)}</em>`:''}</span><b class="rank-d">${fmtDmg(x[key])}</b></li>`).join('')}</ol>`;
+}
+const rushStatsHTML = () => { const rows = rushStats();
+  return `<div class="stat-grid"><div><h3>최고 딜량 보스 TOP 3</h3>${statList(rows,'max')}</div><div><h3>평균 딜량 높은 보스 TOP 3</h3>${statList(rows,'avg')}</div></div>`; };
+function rushPickInfoHTML(){
+  const s = rushSeason(), b = s && state.rushBosses.find(x=>x.id===s.picked);
+  if(!b) return `<div class="muted">지정된 보스가 없어요</div>`;
+  const x = rushStats().find(r=>r.b.id===b.id);
+  return `<div class="picked-name"><img class="el-icon" src="${elIcon(b.element)}" alt="">${esc(b.name)}${b.rtype?` <span class="muted">${esc(b.rtype)}</span>`:''}</div>
+    <div class="muted">${x?`참여 ${x.n}명 · 최고 ${fmtDmg(x.max)} (${esc(x.who||'-')}) · 평균 ${fmtDmg(x.avg)}`:'아직 입력된 딜량이 없어요'}</div>`;
+}
+function rushBossCard(b){
+  const r = rushRank(b), sum = r.reduce((a,x)=>a+x.d,0);
+  return `<article class="boss" style="--el:${elColor(b.element)}">
+    <div class="row" style="justify-content:space-between;flex-wrap:nowrap"><span class="boss-name">${esc(b.name)}</span><span class="muted">${esc(b.rtype||'')}</span>
+      <button class="ghost danger" data-act="delRBoss" data-id="${b.id}" aria-label="보스 삭제">삭제</button></div>
+    <div class="muted" style="margin:4px 0 8px">참여 ${r.length}명 · 최고 ${r.length?fmtDmg(r[0].d):'-'} · 평균 ${r.length?fmtDmg(Math.round(sum/r.length)):'-'}</div>
+    ${r.length ? r.map((x,i)=>`<div class="rank-row ${i<15?'top15':''}"><span class="rank-n">${i+1}</span><span class="rank-nick">${esc(x.p.nick||'이름 없음')}</span><span class="rank-d">${fmtDmg(x.d)}</span></div>`).join('')
+      : `<div class="empty-msg">딜량을 입력하면 순위가 표시돼요</div>`}</article>`;
+}
+function rushBoardHTML(){
+  let h = `<div class="board-scroll"><table class="board"><thead><tr>`;
+  ELEMENTS.forEach(el=>{ const n = state.rushBosses.filter(b=>b.element===el.k).length;
+    h += `<th style="--el:${el.c}"><span class="el-head"><img class="el-icon" src="${el.i}" alt="">${el.k}</span><small>보스 ${n}</small></th>`; });
+  h += `</tr></thead><tbody><tr>`;
+  ELEMENTS.forEach(el=>{ const l = state.rushBosses.filter(b=>b.element===el.k);
+    h += `<td>${l.length ? l.map(rushBossCard).join('') : `<div class="empty-msg">${el.k} 보스 없음</div>`}</td>`; });
+  return h + `</tr></tbody></table></div>`;
+}
+function sortedPlayers(){
+  const l = state.rushPlayers.slice();
+  if(state.rushSort==='name') l.sort((a,b)=>(a.nick||'').localeCompare(b.nick||'','ko'));
+  if(state.rushSort==='total') l.sort((a,b)=>pTot(b)-pTot(a));
+  return l;
+}
+function rushHTML(){
+  const s = rushSeason(), adm = isAdmin(), idx = state.rushSeasons.findIndex(x=>x.id===state.rushCurrent), bs = state.rushBosses;
+  let h = `<section class="panel"><div class="season-nav">
+    <button data-act="rPrev" aria-label="이전 시즌" ${idx>0?'':'disabled'}>‹</button>
+    <div class="tabs" role="tablist">${state.rushSeasons.length ? state.rushSeasons.map(x=>`<button class="tab" role="tab" data-act="rSel" data-id="${x.id}" aria-current="${x.id===state.rushCurrent}">${esc(x.name)}</button>`).join('') : '<span class="muted">아직 시즌이 없어요</span>'}</div>
+    <button data-act="rNext" aria-label="다음 시즌" ${idx>=0&&idx<state.rushSeasons.length-1?'':'disabled'}>›</button></div>`;
+  if(s){ const days = (s.start && s.end) ? Math.round((new Date(s.end)-new Date(s.start))/86400000)+1 : null;
+    h += `<div class="row" style="justify-content:space-between;margin-top:10px"><span class="muted">${esc(s.name)} · ${esc(s.start||'?')} ~ ${esc(s.end||'?')}${days>0?` (${days}일간)`:''}</span>${adm?'<button class="ghost danger" data-act="delRush">시즌 삭제</button>':''}</div>`; }
+  h += !adm ? `<p class="muted" style="margin:10px 0 0">시즌은 관리자만 추가·삭제할 수 있어요.</p></section>` : `<div class="season-form"><div class="wide"><label for="rName">레이드 러시 시즌</label><input type="text" id="rName" placeholder="예: 레이드 러시 3"></div>
+    <div><label for="rStart">시작일</label><input type="date" id="rStart"></div><div><label for="rEnd">종료일</label><input type="date" id="rEnd"></div>
+    <button class="primary" data-act="newRush">시즌 만들기</button></div></section>`;
+
+  h += `<section class="panel ${s?'':'locked'}"><h2>솔로 레이드 보스 추가 <span class="muted">${bs.length}/${RUSH_MAX}</span></h2>
+    <div class="row" style="margin-top:10px"><input type="text" id="rBossName" placeholder="보스 이름" style="max-width:260px" ${s?'':'disabled'}>
+    <select id="rBossEl" style="width:auto" ${s?'':'disabled'}>${ELEMENTS.map(e=>`<option>${e.k}</option>`).join('')}</select>
+    <select id="rBossType" style="width:auto" aria-label="유형" ${s?'':'disabled'}><option value="">유형 없음</option>${RUSH_TYPES.map(t=>`<option>${t}</option>`).join('')}</select>
+    <button class="primary" data-act="addRBoss" ${s?'':'disabled'}>보스 추가</button></div></section>`;
+
+  h += `<section class="panel ${s?'':'locked'}"><div class="row" style="justify-content:space-between"><h2>개인 딜량 등록</h2>
+    <select id="rushSort" style="width:auto" aria-label="정렬"><option value="input" ${state.rushSort==='input'?'selected':''}>입력순</option><option value="name" ${state.rushSort==='name'?'selected':''}>닉네임순</option></select></div>
+    <p class="muted" style="margin:6px 0 10px">보스별 딜량을 입력하면 아래 속성별 보스 칸에 딜량순으로 자동 반영돼요. (단위: 억, 숫자만 입력해도 돼요)</p>`;
+  if(!bs.length) h += `<div class="empty-msg">보스를 먼저 추가해 주세요</div>`;
+  else h += `<div class="rush-input board-scroll"><table class="rtbl"><thead><tr><th>닉네임</th>${bs.map(b=>`<th style="--el:${elColor(b.element)}"><img class="el-icon" src="${elIcon(b.element)}" alt="">${esc(b.name)}</th>`).join('')}<th></th></tr></thead><tbody>
+    ${sortedPlayers().map(p=>`<tr data-p="${p.id}"><td><input type="text" data-rf="nick" value="${esc(p.nick)}" placeholder="닉네임" aria-label="닉네임"></td>
+      ${bs.map(b=>`<td class="el-cell" style="--el:${elColor(b.element)}"><input type="text" inputmode="numeric" data-rf="dmg" data-bid="${b.id}" placeholder="억" value="${p.dmg?.[b.id]?fmtDmg(p.dmg[b.id]):''}" aria-label="${esc(b.name)} 딜량"></td>`).join('')}
+      <td><button class="ghost danger" data-act="delRPlayer" aria-label="인원 삭제">×</button></td></tr>`).join('')}
+    </tbody></table></div>`;
+  h += `<button data-act="addRPlayer" style="margin-top:8px" ${s?'':'disabled'}>+ 인원 추가</button></section>`;
+
+  h += `<div id="rushBoard">${rushBoardHTML()}</div>
+    <section class="panel"><div id="rushStats">${rushStatsHTML()}</div>
+      <div class="picked"><h3>레이드 러시 지정 보스</h3><div id="rushPickInfo">${rushPickInfoHTML()}</div>
+      ${adm ? `<div class="row" style="margin-top:8px"><select id="pickSel" style="width:auto;min-width:180px"><option value="">보스 선택</option>${bs.map(b=>`<option value="${b.id}" ${s&&s.picked===b.id?'selected':''}>${esc(b.name)} (${b.element})</option>`).join('')}</select>
+        <button class="primary" data-act="setPicked">적용</button><button data-act="clearPicked">해제</button></div>`
+        : `<p class="muted" style="margin:8px 0 0">지정 보스는 관리자만 설정할 수 있어요.</p>`}</div></section>`;
+  return h;
+}
+function refreshRush(){
+  const b = $('#rushBoard');
+  if(b){ const l = b.querySelector('.board-scroll')?.scrollLeft || 0; b.innerHTML = rushBoardHTML(); const n = b.querySelector('.board-scroll'); if(n) n.scrollLeft = l; }
+  const st = $('#rushStats'); if(st) st.innerHTML = rushStatsHTML();
+  const pi = $('#rushPickInfo'); if(pi) pi.innerHTML = rushPickInfoHTML();
+  document.querySelectorAll('[data-ptot]').forEach(el=>{ const p = state.rushPlayers.find(x=>x.id===el.dataset.ptot); if(p) el.textContent = fmtDmg(pTot(p)); });
+}
+document.addEventListener('change', ev=>{
+  const el = ev.target;
+  if(el.id==='rushSort'){ state.rushSort = el.value; return render(); }
+  const f = el.dataset.rf; if(!f) return;
+  const p = state.rushPlayers.find(x=>x.id===el.closest('[data-p]')?.dataset.p); if(!p) return;
+  if(f==='nick'){ p.nick = el.value.trim(); el.value = p.nick; }
+  if(f==='dmg'){ const v = parseDmg(el.value); p.dmg = p.dmg || {}; if(v) p.dmg[el.dataset.bid] = v; else delete p.dmg[el.dataset.bid]; el.value = v ? fmtDmg(v) : ''; }
+  run(rushStore.savePlayer(p)); refreshRush();
+});
+const RUSH_HELP = `<section class="panel help"><h2>레이드 러시 설명</h2><dl>
+  <dt>시즌</dt><dd>유니온 레이드와 따로 관리돼요. 관리자가 이름·기간을 넣어 만들고, 위쪽 탭이나 ‹ › 로 시즌별 기록을 넘겨 봐요.</dd>
+  <dt>솔로 레이드 보스 추가</dt><dd>보스 이름과 속성(유형은 선택)을 골라 추가해요. 시즌당 최대 ${RUSH_MAX}마리까지예요.</dd>
+  <dt>개인 딜량 등록</dt><dd>인원을 추가하고 보스별 딜량을 입력해요(단위: 억). 입력하면 속성별 보스 칸의 순위와 아래 통계에 바로 반영돼요. 정렬은 입력순·닉네임순이에요.</dd>
+  <dt>속성별 보스 순위</dt><dd>각 보스 카드는 딜량이 큰 순서로 나열되고, 상위 15명은 강조 표시돼요.</dd>
+  <dt>TOP 3</dt><dd>보스별 최고 딜량 상위 3개와 평균 딜량(딜량을 입력한 인원 기준) 상위 3개를 보여줘요.</dd>
+  <dt>지정 보스</dt><dd>관리자(구글 로그인)가 보스를 골라 적용하면 ‘레이드 러시 지정 보스’로 표시돼요.</dd>
+</dl></section>`;
 
 /* ---------- 랩쳐 잔여량 ---------- */
 function addStack(tb, e, ci){
@@ -596,7 +799,7 @@ document.addEventListener('click', async ev=>{
   const btn = ev.target.closest('[data-act]'); if(!btn) return;
   const act = btn.dataset.act;
   const {s,b,e,ci,aid} = ctx(btn);
-  const open = ['view','addApplicant','selSeason','prevSeason','nextSeason','login'];
+  const open = ['rSel','rPrev','rNext','view','addApplicant','selSeason','prevSeason','nextSeason','login'];
   if(!open.includes(act) && !canEdit()) return;
 
   if(act==='login'){
@@ -611,6 +814,7 @@ document.addEventListener('click', async ev=>{
     const t = state.seasons[i + (act==='nextSeason'?1:-1)]; if(t) store.select(t.id);
   }
   else if(act==='newSeason'){
+    if(!isAdmin()) return toast('시즌은 관리자만 추가·삭제할 수 있어요 (관리자 로그인 필요)');
     const name = $('#sName').value.trim(), start = $('#sStart').value, end = $('#sEnd').value;
     if(!name) return toast('시즌 이름을 입력해 주세요');
     if(start && end && end < start) return toast('종료일이 시작일보다 빨라요');
@@ -618,6 +822,7 @@ document.addEventListener('click', async ev=>{
     ['sName','sStart','sEnd'].forEach(id=>{ const el=document.getElementById(id); if(el) el.value=''; });
   }
   else if(act==='delSeason'){
+    if(!isAdmin()) return toast('시즌은 관리자만 추가·삭제할 수 있어요 (관리자 로그인 필요)');
     if(!s || !confirm(`"${s.name}" 시즌과 모든 기록을 삭제할까요?`)) return;
     const id = s.id;
     if(useFB){ const rest = state.seasons.filter(x=>x.id!==id); store.select(rest[rest.length-1]?.id || null); }
@@ -656,6 +861,59 @@ document.addEventListener('click', async ev=>{
   else if(act==='clearStack'){ if(!b.stack.length || !confirm('합산 목록을 비울까요?')) return; b.stack = []; run(store.saveBoss(b)); }
   else if(act==='autoAssign'){ autoAssign(b); }
   else if(act==='view'){ state.view = btn.dataset.v; }
+  else if(act==='rSel'){ rushStore.select(btn.dataset.id); }
+  else if(act==='rPrev' || act==='rNext'){
+    const i = state.rushSeasons.findIndex(x=>x.id===state.rushCurrent);
+    const t = state.rushSeasons[i + (act==='rNext'?1:-1)]; if(t) rushStore.select(t.id);
+  }
+  else if(act==='newRush'){
+    if(!isAdmin()) return toast('시즌은 관리자만 추가·삭제할 수 있어요 (관리자 로그인 필요)');
+    const name = $('#rName').value.trim(), start = $('#rStart').value, end = $('#rEnd').value;
+    if(!name) return toast('시즌 이름을 입력해 주세요');
+    if(start && end && end < start) return toast('종료일이 시작일보다 빨라요');
+    run(rushStore.addSeason({id:uid(), name, start, end}));
+    ['rName','rStart','rEnd'].forEach(id=>{ const el=document.getElementById(id); if(el) el.value=''; });
+  }
+  else if(act==='delRush'){
+    if(!isAdmin()) return toast('시즌은 관리자만 추가·삭제할 수 있어요 (관리자 로그인 필요)');
+    const rs = rushSeason(); if(!rs || !confirm(`"${rs.name}" 시즌과 모든 기록을 삭제할까요?`)) return;
+    const id = rs.id;
+    if(useFB){ const rest = state.rushSeasons.filter(x=>x.id!==id); rushStore.select(rest[rest.length-1]?.id || null); }
+    run(rushStore.deleteSeason(id));
+  }
+  else if(act==='addRBoss'){
+    if(!state.rushCurrent) return toast('시즌을 먼저 만들어 주세요');
+    if(state.rushBosses.length >= RUSH_MAX) return toast(`보스는 최대 ${RUSH_MAX}마리까지 추가할 수 있어요`);
+    const name = $('#rBossName').value.trim(); if(!name) return toast('보스 이름을 입력해 주세요');
+    const nb = {id:uid(), name, element:$('#rBossEl').value, rtype:$('#rBossType').value, created:Date.now()};
+    state.rushBosses.push(nb); run(rushStore.saveBoss(nb)); $('#rBossName').value = '';
+  }
+  else if(act==='delRBoss'){
+    const id = btn.dataset.id, rb = state.rushBosses.find(x=>x.id===id);
+    if(!rb || !confirm(`"${rb.name}" 보스와 입력된 딜량을 삭제할까요?`)) return;
+    state.rushBosses.splice(state.rushBosses.indexOf(rb),1);
+    state.rushPlayers.forEach(p=>{ if(p.dmg && id in p.dmg){ delete p.dmg[id]; run(rushStore.savePlayer(p)); } });
+    const rs = rushSeason(); if(rs && rs.picked===id){ rs.picked=''; if(isAdmin()) run(rushStore.setPicked('')); }
+    run(rushStore.deleteBoss(id));
+  }
+  else if(act==='addRPlayer'){
+    if(!state.rushCurrent) return toast('시즌을 먼저 만들어 주세요');
+    const p = {id:uid(), nick:'', dmg:{}, created:Date.now()};
+    state.rushPlayers.push(p); run(rushStore.savePlayer(p));
+    setTimeout(()=>document.querySelector(`[data-p="${p.id}"] [data-rf="nick"]`)?.focus(), 0);
+  }
+  else if(act==='delRPlayer'){
+    const pid = btn.closest('[data-p]')?.dataset.p, p = state.rushPlayers.find(x=>x.id===pid);
+    if(!p || !confirm(`"${p.nick||'이름 없음'}" 인원을 삭제할까요?`)) return;
+    state.rushPlayers.splice(state.rushPlayers.indexOf(p),1); run(rushStore.deletePlayer(pid));
+  }
+  else if(act==='setPicked' || act==='clearPicked'){
+    if(!isAdmin()) return toast('관리자만 지정할 수 있어요 (관리자 로그인 필요)');
+    const rs = rushSeason(); if(!rs) return;
+    const id = act==='setPicked' ? ($('#pickSel')?.value || '') : '';
+    if(act==='setPicked' && !id) return toast('지정할 보스를 선택해 주세요');
+    rs.picked = id; run(rushStore.setPicked(id));
+  }
   else if(act==='addNotice'){
     if(!isAdmin()) return toast('관리자만 작성할 수 있어요');
     const text = $('#noticeText').value.trim(); if(!text) return toast('공지 내용을 입력해 주세요');
