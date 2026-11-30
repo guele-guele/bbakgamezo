@@ -161,6 +161,15 @@ table.board{width:100%;min-width:1300px;table-layout:fixed;border-collapse:separ
 .rtbl td.el-cell input{border-color:color-mix(in srgb,var(--el) 65%,transparent);background:color-mix(in srgb,var(--el) 16%,#0a0407);color:color-mix(in srgb,var(--el) 35%,#fff)}
 .rtbl td.el-cell input:focus{border-color:var(--el);box-shadow:0 0 0 2px color-mix(in srgb,var(--el) 40%,transparent)}
 .badge{display:inline-block;min-width:18px;height:18px;line-height:18px;padding:0 5px;margin-left:6px;border-radius:999px;background:var(--red);color:#fff;font-size:11px;font-weight:700;text-align:center;vertical-align:middle}
+.combo-top.drag-handle{cursor:grab;background:rgba(244,182,200,.1);border:1px dashed var(--line);border-radius:3px;padding:3px 6px;user-select:none}
+.combo-top.drag-handle:hover{border-color:var(--pink);box-shadow:0 0 8px rgba(244,182,200,.3)}
+.clock{display:flex;align-items:center;gap:10px;margin-top:8px;flex-wrap:wrap}
+.clock-st{padding:1px 10px;border-radius:999px;font-size:12px;font-weight:700;background:#555;color:#fff}
+.clock.on .clock-st{background:#2e9e5b}.clock.wait .clock-st{background:#c98a1b}
+.clock-time{font-size:22px;font-weight:800;font-variant-numeric:tabular-nums;letter-spacing:.04em}
+.modal-back{position:fixed;inset:0;z-index:20;background:rgba(0,0,0,.68);display:flex;align-items:center;justify-content:center;padding:16px}
+.modal{background:#1a0c12;border:1px solid var(--line);border-left:3px solid var(--red);padding:18px;max-width:420px;width:100%}
+.modal h3{margin:0 0 6px;font-size:17px}
 #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:5;background:var(--red);color:#fff;padding:9px 16px;border-radius:var(--r);opacity:0;transition:opacity .2s;pointer-events:none}
 #toast.on{opacity:1}
 @media(max-width:720px){.season-form{grid-template-columns:1fr 1fr}.season-form .wide{grid-column:1/-1}h1{font-size:28px}.logo{height:36px}}
@@ -305,7 +314,7 @@ const fbStore = {
     fb = {...fs, ...au};
     const a = app.initializeApp(FIREBASE_CONFIG);
     db = fs.getFirestore(a); auth = au.getAuth(a);
-    au.onAuthStateChanged(auth, u => { user = u; renderSafe(); });
+    au.onAuthStateChanged(auth, u => { user = u; cancelSub(); renderSafe(); });
     rushFB.init();
     fs.onSnapshot(fs.query(fs.collection(db,'notices'), fs.orderBy('at','desc')), snap => {
       state.notices = snap.docs.map(d=>({id:d.id, text:d.data().text||'', at:d.data().at||0})); renderSafe();
@@ -363,6 +372,64 @@ function sortedEntries(b){
   return list;
 }
 
+/* ---------- 공략조 시간 (한국 시간 19:00~22:00) ---------- */
+function kstSeconds(){
+  const p = new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Seoul',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).formatToParts(new Date());
+  const g = t => +p.find(x=>x.type===t).value;
+  return (g('hour')%24)*3600 + g('minute')*60 + g('second');
+}
+const hms = t => [Math.floor(t/3600), Math.floor(t%3600/60), t%60].map(n=>String(n).padStart(2,'0')).join(':');
+function raidClockHTML(){
+  const S = 19*3600, E = 22*3600, n = kstSeconds();
+  let cls, label, left, sub;
+  if(n>=S && n<E){ cls='on'; label='진행 중'; left=E-n; sub='종료까지'; }
+  else if(n<S){ cls='wait'; label='시작 전'; left=S-n; sub='시작까지'; }
+  else { cls='end'; label='오늘 종료'; left=86400-n+S; sub='내일 시작까지'; }
+  return `<div class="clock ${cls}"><span class="clock-st">${label}</span><span class="clock-time">${hms(left)}</span><span class="muted">${sub}</span></div>
+    <div class="muted" style="font-size:12px;margin-top:2px">공략조 시간 오후 19:00~22:00 (한국 시간 기준)</div>`;
+}
+setInterval(()=>{ const el = document.getElementById('raidClock'); if(el) el.innerHTML = raidClockHTML(); }, 1000);
+
+/* ---------- 삭제 사유 입력창 + 취소 내역(관리자) ---------- */
+function askReason(name){
+  return new Promise(res=>{
+    const bg = document.createElement('div'); bg.className = 'modal-back';
+    bg.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="mdT"><h3 id="mdT">정말로 삭제하시겠습니까?</h3>
+      <p class="muted" style="margin:0 0 10px"><b>${esc(name)}</b> 님을 공략조 신청에서 삭제합니다.</p>
+      <label for="mdR" class="muted" style="font-size:13px">취소 사유 (선택)</label>
+      <textarea id="mdR" rows="3" maxlength="200" placeholder="예: 개인 사정으로 참여가 어려워요"></textarea>
+      <div class="row" style="justify-content:flex-end;margin-top:12px"><button data-m="no">취소</button><button class="primary" data-m="yes">삭제</button></div></div>`;
+    const onKey = e => { if(e.key==='Escape') close(null); };
+    const close = v => { bg.remove(); document.removeEventListener('keydown', onKey); res(v); };
+    bg.addEventListener('click', e=>{ const m = e.target.dataset?.m;
+      if(m==='yes') close({reason: bg.querySelector('#mdR').value.trim()}); else if(m==='no' || e.target===bg) close(null); });
+    document.addEventListener('keydown', onKey); document.body.appendChild(bg); bg.querySelector('#mdR').focus();
+  });
+}
+const CL_KEY = KEY+'-cancel';
+state.cancelLogs = useFB ? [] : (()=>{ try{ return JSON.parse(localStorage.getItem(CL_KEY)||'[]'); }catch(e){ return []; } })();
+const persistCL = () => localStorage.setItem(CL_KEY, JSON.stringify(state.cancelLogs));
+function logCancel(x){
+  const e = {id:uid(), ...x};
+  if(useFB) run(fb.setDoc(fb.doc(db,'cancelLogs',e.id), x));
+  else { state.cancelLogs.unshift(e); persistCL(); }
+}
+let unsubCL = null;
+function cancelSub(){
+  unsubCL && unsubCL(); unsubCL = null;
+  if(!useFB || !isAdmin()){ state.cancelLogs = []; return; }
+  unsubCL = fb.onSnapshot(fb.query(fb.collection(db,'cancelLogs'), fb.orderBy('at','desc')),
+    snap => { state.cancelLogs = snap.docs.map(d=>({id:d.id,...d.data()})); renderSafe(); }, err => console.error(err));
+}
+function adminHTML(){
+  const l = state.cancelLogs;
+  let h = `<section class="panel"><h2>관리자 · 공략조 취소 내역 <span class="muted">${l.length}건</span></h2>
+    <p class="muted" style="margin:6px 0 0">공략조 신청 인원이 삭제될 때 남긴 사유예요. 이 탭은 관리자에게만 보여요.</p>`;
+  h += l.length ? l.map(x=>`<div class="note-item"><div class="row" style="justify-content:space-between"><span><b>${esc(x.name)}</b> <span class="muted">· ${esc(x.season||'-')} · ${new Date(x.at).toLocaleString('ko-KR')}</span></span><button class="ghost danger" data-act="delCancelLog" data-id="${x.id}">삭제</button></div><div class="note-text">${x.reason?esc(x.reason):'<span class="muted">(사유 없음)</span>'}</div></div>`).join('')
+    : `<div class="empty-msg">취소 내역이 없어요</div>`;
+  return h + `</section>`;
+}
+
 function markSeen(){
   const m = state.notices.reduce((a,n)=>Math.max(a,n.at||0),0);
   if(m > state.noticeSeen){ state.noticeSeen = m; localStorage.setItem(KEY+'-notice-seen', m); }
@@ -387,14 +454,14 @@ function sumHTML(b, edit){
   const rem = Math.max(0, hp - used), pct = hp ? Math.round(rem/hp*1000)/10 : 0;
   let left = hp;
   let h = `<div class="sumbox" data-drop="${b.id}">
-    <div class="sum-title">랩쳐 잔여량 <span class="muted">(딜량을 끌어다 놓거나 ‘차감▸’)</span></div>
+    <div class="sum-title">랩쳐 잔여량 <span class="muted">(조합을 끌어다 놓거나 ‘차감▸’)</span></div>
     <input type="text" data-f="hp" value="${hp?fmtDmg(hp):''}" placeholder="랩쳐 체력 (단위: 억)" aria-label="랩쳐 체력" ${dis}>
     <div class="hpbar"><i style="width:${pct}%"></i><span>${hp ? (rem>0 ? `남은 ${fmtDmg(rem)} · ${pct}%` : `처치! 초과 ${fmtDmg(used-hp)}`) : '체력을 입력하면 표시돼요'}</span></div>`;
   (b.stack||[]).forEach(x=>{
     left -= x.dmg;
     h += `<div class="stack-item"><span>${esc(x.nick||'이름 없음')}${x.combo?` · ${esc(x.combo)}`:''}</span><b>-${fmtDmg(x.dmg)}</b><em>${hp?`→ ${fmtDmg(Math.max(0,left))}`:''}</em>${edit?`<button class="ghost danger" data-act="delStack" data-s="${x.id}" aria-label="합산에서 제거">×</button>`:''}</div>`;
   });
-  if(!(b.stack||[]).length) h += `<div class="empty-msg">여기로 딜량을 끌어다 놓으세요</div>`;
+  if(!(b.stack||[]).length) h += `<div class="empty-msg">여기로 조합을 끌어다 놓으세요</div>`;
   if(edit) h += `<div class="row" style="margin-top:6px"><button class="primary" data-act="autoAssign">자동 배정</button><button data-act="clearStack">초기화</button></div>`;
   return h + `</div>`;
 }
@@ -422,12 +489,12 @@ function bossHTML(b, edit){
     h += `<div class="entry" data-e="${e.id}">
       <div class="entry-top">
         <input type="text" data-f="nick" list="names" value="${esc(e.nick)}" placeholder="닉네임" aria-label="닉네임" ${dis}>
-        <span class="total${edit?' grip':''}" ${edit?`draggable="true" data-drag="${b.id}|${e.id}|" title="끌어서 랩쳐 잔여량 칸에 놓기"`:''} data-tot="entry:${e.id}">${fmtDmg(entryTotal(e))}</span>
+        <span class="total" data-tot="entry:${e.id}">${fmtDmg(entryTotal(e))}</span>
         ${edit?`<button class="ghost danger" data-act="delEntry" aria-label="인원 삭제">×</button>`:''}
       </div>`;
     e.combos.forEach((c,i)=>{
       h += `<div class="combo" data-c="${i}">
-        <div class="combo-top"><span>조합 ${i+1}</span><span>${edit?`<span class="grip" draggable="true" data-drag="${b.id}|${e.id}|${i}" title="끌어서 랩쳐 잔여량 칸에 놓기">⠿</span><button data-act="toStack" title="랩쳐 잔여량에 추가">차감▸</button>`:''}${edit&&e.combos.length>1?`<button data-act="delCombo" aria-label="조합 삭제">×</button>`:''}</span></div>
+        <div class="combo-top${edit?' drag-handle':''}" ${edit?`draggable="true" data-drag="${b.id}|${e.id}|${i}" title="조합을 끌어서 랩쳐 잔여량 칸에 놓기"`:''}><span>${edit?'⠿ ':''}조합 ${i+1}</span><span>${edit?`<button data-act="toStack" title="랩쳐 잔여량에 추가">차감▸</button>`:''}${edit&&e.combos.length>1?`<button data-act="delCombo" aria-label="조합 삭제">×</button>`:''}</span></div>
         <input type="text" data-f="combo" value="${esc(c.combo)}" placeholder="조합 입력" aria-label="조합" ${dis}>
         <input type="text" inputmode="numeric" class="dmg" data-f="dmg" value="${c.dmg?fmtDmg(c.dmg):''}" placeholder="딜량 (단위: 억)" aria-label="딜량" ${dis}>
         <textarea data-f="memo" rows="2" placeholder="기타 메모" aria-label="기타 메모" ${dis}>${esc(c.memo)}</textarea>
@@ -442,16 +509,17 @@ function bossHTML(b, edit){
 
 const HELP = `<section class="panel help"><h2>항목 설명</h2><dl>
   <dt>시즌</dt><dd>시즌별로 기록이 따로 저장돼요. 위쪽 탭/‹ › 로 이동하고, 새 시즌은 관리자(구글 로그인)만 만들고 삭제할 수 있어요. 시즌을 삭제하면 그 시즌의 모든 기록이 함께 지워져요.</dd>
-  <dt>공략조 신청</dt><dd>이름을 입력해 신청하면 아래 칩으로 표시돼요(가나다순, 중복 불가). 칩의 ×로 신청을 취소할 수 있고, 신청한 이름은 닉네임 자동완성에도 쓰여요.</dd>
+  <dt>공략조 시간</dt><dd>공략조 시간은 한국 시간 오후 19:00~22:00예요. 신청란 위에 진행 상태와 남은 시간이 실시간으로 표시돼요.</dd>
+  <dt>공략조 신청</dt><dd>이름을 입력해 신청하면 아래 칩으로 표시돼요(가나다순, 중복 불가). 칩의 ×로 신청을 삭제할 수 있고(삭제 확인창에 취소 사유를 남길 수 있어요, 사유는 관리자 탭에서 확인), 신청한 이름은 닉네임 자동완성에도 쓰여요.</dd>
   <dt>공지사항</dt><dd>상단 ‘공지사항’ 탭에서 확인해요. 새 공지가 올라오면 탭에 빨간 숫자 알림이 떠요. 공지는 관리자(구글 로그인)만 등록·삭제할 수 있어요.</dd>
   <dt>랩쳐 유형</dt><dd>랩쳐를 추가할 때 로드·타일런트·헬레틱 중 유형을 고르고, 카드에서도 바꿀 수 있어요.</dd>
   <dt>디스코드</dt><dd>한잔 디스코드 가입은 필수예요. 맨 아래 버튼을 누르면 바로 이동해요.</dd>
   <dt>보스 추가</dt><dd>랩쳐 이름과 속성(풍압·전격·철갑·수냉·작열)을 골라 추가하면 해당 속성 열에 랩쳐 카드가 생겨요.</dd>
   <dt>속성별 표</dt><dd>속성별로 랩쳐 카드가 나뉘어 표시되고, 열 머리에 랩쳐 수가 표시돼요.</dd>
   <dt>랩쳐 카드</dt><dd>이름·속성을 바꾸고, 정렬(입력순/닉네임순/딜량순)을 고를 수 있어요.</dd>
-  <dt>인원 / 닉네임</dt><dd>한 사람의 기록 단위예요. 오른쪽 숫자는 그 사람의 조합 딜량 합이며, 끌어서 랩쳐 잔여량 칸에 놓을 수 있어요.</dd>
+  <dt>인원 / 닉네임</dt><dd>한 사람의 기록 단위예요. 오른쪽 숫자는 그 사람의 조합 딜량 합이에요.</dd>
   <dt>조합 / 딜량 / 메모</dt><dd>조합 칸은 개수 제한 없이 추가할 수 있어요. 딜량 단위는 억이에요. 숫자만 입력하면 억으로 처리돼요(예: 12.5 → 12.5억). 메모에는 기타 내용을 적어요.</dd>
-  <dt>랩쳐 잔여량</dt><dd>랩쳐 체력(예: 500억)을 입력하고, 조합 옆 ⠿를 끌어다 놓거나 ‘차감▸’을 누르면 딜량만큼 체력이 깎여요. 남은 체력과 퍼센트가 표시되고 항목마다 차감 후 체력이 나와요. 추가 시점의 값이 복사되므로, 딜량을 고쳤다면 ×로 지우고 다시 추가해 주세요.</dd>
+  <dt>랩쳐 잔여량</dt><dd>랩쳐 체력(예: 500억)을 입력하고, 조합 카드 윗줄(⠿ 조합 N)을 잡고 끌어다 놓거나 ‘차감▸’을 누르면 딜량만큼 체력이 깎여요. 남은 체력과 퍼센트가 표시되고 항목마다 차감 후 체력이 나와요. 추가 시점의 값이 복사되므로, 딜량을 고쳤다면 ×로 지우고 다시 추가해 주세요.</dd>
   <dt>자동 배정</dt><dd>남은 체력을 기준으로, 이 랩쳐에 기록된 인원 중 아직 합산에 없는 사람을 추천해 채워요. 딜량이 큰 순으로 고르되 마지막은 남은 체력을 채우는 가장 작은 딜량을 골라요.</dd>
   <dt>초기화</dt><dd>랩쳐 잔여량 목록을 비워요(랩쳐 체력 값은 유지).</dd>
 </dl></section>`;
@@ -467,12 +535,14 @@ function render(){
   $('#tools').innerHTML = useFB ? (user ? `<button data-act="logout">관리자 로그아웃</button>` : `<button data-act="login">관리자 로그인</button>`)
     : `<button data-act="export">내보내기</button><button data-act="import">가져오기</button>`;
 
-  let h = `<div class="view-nav"><button class="tab" data-act="view" data-v="main" aria-current="${state.view==='main'}">유니온 레이드</button><button class="tab" data-act="view" data-v="rush" aria-current="${state.view==='rush'}">레이드 러시 (임시)</button><button class="tab" data-act="view" data-v="notice" aria-current="${state.view==='notice'}">공지사항${noticeBadge()}</button></div>`;
+  let h = `<div class="view-nav"><button class="tab" data-act="view" data-v="main" aria-current="${state.view==='main'}">유니온 레이드</button><button class="tab" data-act="view" data-v="rush" aria-current="${state.view==='rush'}">레이드 러시 (임시)</button><button class="tab" data-act="view" data-v="notice" aria-current="${state.view==='notice'}">공지사항${noticeBadge()}</button>${isAdmin()?`<button class="tab" data-act="view" data-v="admin" aria-current="${state.view==='admin'}">관리자${state.cancelLogs.length?` (${state.cancelLogs.length})`:''}</button>`:''}</div>`;
   if(!useFB) h += `<p class="notice">Firebase 설정 전이라 이 브라우저에만 저장돼요. 코드 위쪽의 FIREBASE_CONFIG를 채우면 여러 명이 함께 쓸 수 있어요.</p>`;
   if(!state.loaded) h += `<div class="empty-msg">불러오는 중…</div>`;
 
   /* 시즌 이동 */
+  if(state.view==='admin' && !isAdmin()) state.view = 'main';
   if(state.loaded && state.view==='notice') h += noticeHTML();
+  if(state.loaded && state.view==='admin') h += adminHTML();
   if(state.loaded && state.view==='main'){
     const idx = state.seasons.findIndex(x=>x.id===state.current);
     h += `<section class="panel"><div class="season-nav">
@@ -500,6 +570,7 @@ function render(){
     /* 공략조 신청 (이름 가나다순) */
     const apps = state.applicants.slice().sort((a,b)=>a.name.localeCompare(b.name,'ko'));
     h += `<section class="panel ${s?'':'locked'}"><h2>공략조 신청${s?` <span class="muted">${apps.length}명</span>`:''}</h2>
+      <div id="raidClock">${raidClockHTML()}</div>
       <div class="row" style="margin-top:10px">
         <input type="text" id="applicantName" maxlength="20" placeholder="${s?'이름 입력 후 신청':'시즌이 생기면 신청할 수 있어요'}" style="max-width:260px" ${s?'':'disabled'}>
         <button class="primary" data-act="addApplicant" ${s?'':'disabled'}>신청</button>
@@ -763,6 +834,7 @@ function autoAssign(b){
 document.addEventListener('dragstart', ev=>{
   const h = ev.target.closest?.('[data-drag]'); if(!h) return;
   ev.dataTransfer.setData('text/plain', h.dataset.drag); ev.dataTransfer.effectAllowed = 'copy';
+  const card = h.closest('.combo'); if(card) ev.dataTransfer.setDragImage(card, 24, 16);
 });
 document.addEventListener('dragover', ev=>{ const z = ev.target.closest?.('[data-drop]'); if(z){ ev.preventDefault(); z.classList.add('over'); } });
 document.addEventListener('dragleave', ev=>{ ev.target.closest?.('[data-drop]')?.classList.remove('over'); });
@@ -850,8 +922,22 @@ document.addEventListener('click', async ev=>{
     $('#applicantName').value = ''; toast(`${name} 신청 완료`);
   }
   else if(act==='delApplicant'){
-    const i = state.applicants.findIndex(a=>a.id===aid); if(i<0) return;
-    state.applicants.splice(i,1); run(store.deleteApplicant(aid));
+    const a0 = state.applicants.find(a=>a.id===aid); if(!a0) return;
+    askReason(a0.name).then(r=>{
+      if(!r) return;
+      const i = state.applicants.findIndex(a=>a.id===aid); if(i<0) return;
+      const sn = season();
+      state.applicants.splice(i,1); run(store.deleteApplicant(aid));
+      logCancel({name:a0.name, reason:r.reason, season:sn?sn.name:'', sid:sn?sn.id:'', at:Date.now()});
+      render(); toast(`${a0.name} 님을 삭제했어요`);
+    });
+    return;
+  }
+  else if(act==='delCancelLog'){
+    if(!isAdmin()) return;
+    const i = state.cancelLogs.findIndex(x=>x.id===btn.dataset.id); if(i<0 || !confirm('이 내역을 삭제할까요?')) return;
+    state.cancelLogs.splice(i,1);
+    if(useFB) run(fb.deleteDoc(fb.doc(db,'cancelLogs',btn.dataset.id))); else persistCL();
   }
   else if(act==='addBoss'){
     const name = $('#bossName').value.trim();
