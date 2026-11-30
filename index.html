@@ -161,10 +161,14 @@ table.board{width:100%;min-width:1300px;table-layout:fixed;border-collapse:separ
 .rtbl td.el-cell input{border-color:color-mix(in srgb,var(--el) 65%,transparent);background:color-mix(in srgb,var(--el) 16%,#0a0407);color:color-mix(in srgb,var(--el) 35%,#fff)}
 .rtbl td.el-cell input:focus{border-color:var(--el);box-shadow:0 0 0 2px color-mix(in srgb,var(--el) 40%,transparent)}
 .badge{display:inline-block;min-width:18px;height:18px;line-height:18px;padding:0 5px;margin-left:6px;border-radius:999px;background:var(--red);color:#fff;font-size:11px;font-weight:700;text-align:center;vertical-align:middle}
+.combo.bundle{padding:8px}
+.combo.bundle:hover{border-color:var(--pink)}
+.combo.bundle[draggable=true]{cursor:grab}
 .combo-top.drag-handle{cursor:grab;background:rgba(244,182,200,.1);border:1px dashed var(--line);border-radius:3px;padding:3px 6px;user-select:none}
 .combo-top.drag-handle:hover{border-color:var(--pink);box-shadow:0 0 8px rgba(244,182,200,.3)}
 .clock{display:flex;align-items:center;gap:10px;margin-top:8px;flex-wrap:wrap}
 .clock-st{padding:1px 10px;border-radius:999px;font-size:12px;font-weight:700;background:#555;color:#fff}
+.clock.off .clock-st{background:#6b3a3a}
 .clock.on .clock-st{background:#2e9e5b}.clock.wait .clock-st{background:#c98a1b}
 .clock-time{font-size:22px;font-weight:800;font-variant-numeric:tabular-nums;letter-spacing:.04em}
 .modal-back{position:fixed;inset:0;z-index:20;background:rgba(0,0,0,.68);display:flex;align-items:center;justify-content:center;padding:16px}
@@ -373,20 +377,29 @@ function sortedEntries(b){
 }
 
 /* ---------- 공략조 시간 (한국 시간 19:00~22:00) ---------- */
-function kstSeconds(){
-  const p = new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Seoul',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).formatToParts(new Date());
-  const g = t => +p.find(x=>x.type===t).value;
-  return (g('hour')%24)*3600 + g('minute')*60 + g('second');
+function kstNow(){
+  const p = new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).formatToParts(new Date());
+  const g = t => p.find(x=>x.type===t).value;
+  return { ymd:`${g('year')}-${g('month')}-${g('day')}`, sod:(+g('hour')%24)*3600+(+g('minute'))*60+(+g('second')),
+           dow:new Date(Date.UTC(+g('year'),+g('month')-1,+g('day'))).getUTCDay() };
 }
+const addDays = (ymd,n)=>{ const d = new Date(ymd+'T00:00:00Z'); d.setUTCDate(d.getUTCDate()+n); return d.toISOString().slice(0,10); };
 const hms = t => [Math.floor(t/3600), Math.floor(t%3600/60), t%60].map(n=>String(n).padStart(2,'0')).join(':');
 function raidClockHTML(){
-  const S = 19*3600, E = 22*3600, n = kstSeconds();
-  let cls, label, left, sub;
-  if(n>=S && n<E){ cls='on'; label='진행 중'; left=E-n; sub='종료까지'; }
-  else if(n<S){ cls='wait'; label='시작 전'; left=S-n; sub='시작까지'; }
-  else { cls='end'; label='오늘 종료'; left=86400-n+S; sub='내일 시작까지'; }
-  return `<div class="clock ${cls}"><span class="clock-st">${label}</span><span class="clock-time">${hms(left)}</span><span class="muted">${sub}</span></div>
-    <div class="muted" style="font-size:12px;margin-top:2px">공략조 시간 오후 19:00~22:00 (한국 시간 기준)</div>`;
+  const s = season(), t = kstNow(), S = 19*3600, E = 22*3600;
+  const note = `<div class="muted" style="font-size:12px;margin-top:2px">공략조 시간 오후 19:00~22:00 (한국 시간 · 시즌 기간 중 토요일 하루만 진행)</div>`;
+  const box = (cls,st,time,sub) => `<div class="clock ${cls}"><span class="clock-st">${st}</span>${time?`<span class="clock-time">${time}</span>`:''}${sub?`<span class="muted">${sub}</span>`:''}</div>${note}`;
+  if(!s) return box('off','시즌이 아닙니다','','진행 중인 시즌이 없어요');
+  if(!s.start || !s.end) return box('off','시즌 기간 미설정','','관리자가 시즌 시작일·종료일을 정해야 해요');
+  if(t.ymd < s.start || t.ymd > s.end) return box('off','시즌이 아닙니다','', `시즌 기간 ${esc(s.start)} ~ ${esc(s.end)}`);
+  if(t.dow===6){
+    if(t.sod>=S && t.sod<E) return box('on','공략조 진행 중',hms(E-t.sod),'종료까지');
+    if(t.sod<S) return box('wait','오늘 공략조',hms(S-t.sod),'시작까지');
+  }
+  const days = t.dow===6 ? 7 : 6 - t.dow, next = addDays(t.ymd, days);
+  if(next > s.end) return box('off','이번 시즌 공략조 종료','','남은 토요일이 없어요');
+  const left = days*86400 - t.sod + S;
+  return box('wait', t.dow===6 ? '오늘 공략조 종료' : '공략조는 토요일', `${left>=86400?Math.floor(left/86400)+'일 ':''}${hms(left%86400)}`, `다음 공략조(${next}) 시작까지`);
 }
 setInterval(()=>{ const el = document.getElementById('raidClock'); if(el) el.innerHTML = raidClockHTML(); }, 1000);
 
@@ -421,9 +434,30 @@ function cancelSub(){
   unsubCL = fb.onSnapshot(fb.query(fb.collection(db,'cancelLogs'), fb.orderBy('at','desc')),
     snap => { state.cancelLogs = snap.docs.map(d=>({id:d.id,...d.data()})); renderSafe(); }, err => console.error(err));
 }
+function bossAddHTML(){
+  const s = season();
+  return `<section class="panel ${s?'':'locked'}"><h2>유니온 레이드 · 보스 추가</h2>
+    <p class="muted" style="margin:4px 0 0">대상 시즌: ${s?`${esc(s.name)} · 현재 ${state.bosses.length}마리`:'없음 (유니온 레이드 탭에서 시즌을 먼저 만들어 주세요)'}</p>
+    <div class="row" style="margin-top:10px">
+      <input type="text" id="bossName" placeholder="보스 이름" style="max-width:260px" ${s?'':'disabled'}>
+      <select id="bossEl" style="width:auto" ${s?'':'disabled'}>${ELEMENTS.map(e=>`<option>${e.k}</option>`).join('')}</select>
+      <select id="bossType" style="width:auto" aria-label="유형" ${s?'':'disabled'}>${RTYPES.map(t=>`<option>${t}</option>`).join('')}</select>
+      <button class="primary" data-act="addBoss" ${s?'':'disabled'}>보스 추가</button></div>
+    ${s&&state.bosses.length?`<div class="chips">${state.bosses.map(b=>`<span class="chip"><img class="el-icon sm" style="height:16px;margin-right:4px" src="${elIcon(b.element)}" alt="">${esc(b.name)}</span>`).join('')}</div>`:''}</section>`;
+}
+function rushAddHTML(){
+  const s = rushSeason();
+  return `<section class="panel ${s?'':'locked'}"><h2>레이드 러시 · 솔로 레이드 보스 추가 <span class="muted">${state.rushBosses.length}/${RUSH_MAX}</span></h2>
+    <p class="muted" style="margin:4px 0 0">대상 시즌: ${s?esc(s.name):'없음 (레이드 러시 탭에서 시즌을 먼저 만들어 주세요)'}</p>
+    <div class="row" style="margin-top:10px"><input type="text" id="rBossName" placeholder="보스 이름" style="max-width:260px" ${s?'':'disabled'}>
+    <select id="rBossEl" style="width:auto" ${s?'':'disabled'}>${ELEMENTS.map(e=>`<option>${e.k}</option>`).join('')}</select>
+    <select id="rBossType" style="width:auto" aria-label="유형" ${s?'':'disabled'}><option value="">유형 없음</option>${RUSH_TYPES.map(t=>`<option>${t}</option>`).join('')}</select>
+    <button class="primary" data-act="addRBoss" ${s?'':'disabled'}>보스 추가</button></div>
+    ${s&&state.rushBosses.length?`<div class="chips">${state.rushBosses.map(b=>`<span class="chip"><img class="el-icon sm" style="height:16px;margin-right:4px" src="${elIcon(b.element)}" alt="">${esc(b.name)}</span>`).join('')}</div>`:''}</section>`;
+}
 function adminHTML(){
   const l = state.cancelLogs;
-  let h = `<section class="panel"><h2>관리자 · 공략조 취소 내역 <span class="muted">${l.length}건</span></h2>
+  let h = bossAddHTML() + rushAddHTML() + `<section class="panel"><h2>관리자 · 공략조 취소 내역 <span class="muted">${l.length}건</span></h2>
     <p class="muted" style="margin:6px 0 0">공략조 신청 인원이 삭제될 때 남긴 사유예요. 이 탭은 관리자에게만 보여요.</p>`;
   h += l.length ? l.map(x=>`<div class="note-item"><div class="row" style="justify-content:space-between"><span><b>${esc(x.name)}</b> <span class="muted">· ${esc(x.season||'-')} · ${new Date(x.at).toLocaleString('ko-KR')}</span></span><button class="ghost danger" data-act="delCancelLog" data-id="${x.id}">삭제</button></div><div class="note-text">${x.reason?esc(x.reason):'<span class="muted">(사유 없음)</span>'}</div></div>`).join('')
     : `<div class="empty-msg">취소 내역이 없어요</div>`;
@@ -471,7 +505,7 @@ function bossHTML(b, edit){
   let h = `<article class="boss" data-b="${b.id}" style="--el:${elColor(b.element)}">
     <div class="row" style="flex-wrap:nowrap">
       <input type="text" class="boss-name" data-f="bossname" value="${esc(b.name)}" aria-label="랩쳐 이름" ${dis}>
-      ${edit?`<button class="ghost danger" data-act="delBoss" aria-label="랩쳐 삭제">삭제</button>`:''}
+      ${isAdmin()?`<button class="ghost danger" data-act="delBoss" aria-label="랩쳐 삭제">삭제</button>`:''}
     </div>
     <div class="boss-meta">
       <img class="el-icon sm" src="${elIcon(b.element)}" alt="">
@@ -493,8 +527,8 @@ function bossHTML(b, edit){
         ${edit?`<button class="ghost danger" data-act="delEntry" aria-label="인원 삭제">×</button>`:''}
       </div>`;
     e.combos.forEach((c,i)=>{
-      h += `<div class="combo" data-c="${i}">
-        <div class="combo-top${edit?' drag-handle':''}" ${edit?`draggable="true" data-drag="${b.id}|${e.id}|${i}" title="조합을 끌어서 랩쳐 잔여량 칸에 놓기"`:''}><span>${edit?'⠿ ':''}조합 ${i+1}</span><span>${edit?`<button data-act="toStack" title="랩쳐 잔여량에 추가">차감▸</button>`:''}${edit&&e.combos.length>1?`<button data-act="delCombo" aria-label="조합 삭제">×</button>`:''}</span></div>
+      h += `<div class="combo${edit?' bundle':''}" data-c="${i}" ${edit?`data-drag="${b.id}|${e.id}|${i}"`:''}>
+        <div class="combo-top${edit?' drag-handle':''}" ${edit?'title="카드를 통째로 끌어서 랩쳐 잔여량 칸에 놓기"':''}><span>${edit?'⠿ ':''}조합 ${i+1}</span><span>${edit?`<button data-act="toStack" title="랩쳐 잔여량에 추가">차감▸</button>`:''}${edit&&e.combos.length>1?`<button data-act="delCombo" aria-label="조합 삭제">×</button>`:''}</span></div>
         <input type="text" data-f="combo" value="${esc(c.combo)}" placeholder="조합 입력" aria-label="조합" ${dis}>
         <input type="text" inputmode="numeric" class="dmg" data-f="dmg" value="${c.dmg?fmtDmg(c.dmg):''}" placeholder="딜량 (단위: 억)" aria-label="딜량" ${dis}>
         <textarea data-f="memo" rows="2" placeholder="기타 메모" aria-label="기타 메모" ${dis}>${esc(c.memo)}</textarea>
@@ -509,17 +543,17 @@ function bossHTML(b, edit){
 
 const HELP = `<section class="panel help"><h2>항목 설명</h2><dl>
   <dt>시즌</dt><dd>시즌별로 기록이 따로 저장돼요. 위쪽 탭/‹ › 로 이동하고, 새 시즌은 관리자(구글 로그인)만 만들고 삭제할 수 있어요. 시즌을 삭제하면 그 시즌의 모든 기록이 함께 지워져요.</dd>
-  <dt>공략조 시간</dt><dd>공략조 시간은 한국 시간 오후 19:00~22:00예요. 신청란 위에 진행 상태와 남은 시간이 실시간으로 표시돼요.</dd>
+  <dt>공략조 시간</dt><dd>공략조는 시즌 기간 중 토요일 하루만, 한국 시간 오후 19:00~22:00에 진행돼요. 신청란 위에 진행 상태와 남은 시간이 실시간으로 표시되고, 시즌 기간이 아니면 ‘시즌이 아닙니다’로 표시돼요.</dd>
   <dt>공략조 신청</dt><dd>이름을 입력해 신청하면 아래 칩으로 표시돼요(가나다순, 중복 불가). 칩의 ×로 신청을 삭제할 수 있고(삭제 확인창에 취소 사유를 남길 수 있어요, 사유는 관리자 탭에서 확인), 신청한 이름은 닉네임 자동완성에도 쓰여요.</dd>
   <dt>공지사항</dt><dd>상단 ‘공지사항’ 탭에서 확인해요. 새 공지가 올라오면 탭에 빨간 숫자 알림이 떠요. 공지는 관리자(구글 로그인)만 등록·삭제할 수 있어요.</dd>
   <dt>랩쳐 유형</dt><dd>랩쳐를 추가할 때 로드·타일런트·헬레틱 중 유형을 고르고, 카드에서도 바꿀 수 있어요.</dd>
   <dt>디스코드</dt><dd>한잔 디스코드 가입은 필수예요. 맨 아래 버튼을 누르면 바로 이동해요.</dd>
-  <dt>보스 추가</dt><dd>랩쳐 이름과 속성(풍압·전격·철갑·수냉·작열)을 골라 추가하면 해당 속성 열에 랩쳐 카드가 생겨요.</dd>
+  <dt>보스 추가</dt><dd>관리자 탭에서 보스 이름·속성(풍압·전격·철갑·수냉·작열)·유형을 골라 추가하면 해당 속성 열에 카드가 생겨요. 보스 추가·삭제는 관리자만 할 수 있어요.</dd>
   <dt>속성별 표</dt><dd>속성별로 랩쳐 카드가 나뉘어 표시되고, 열 머리에 랩쳐 수가 표시돼요.</dd>
   <dt>랩쳐 카드</dt><dd>이름·속성을 바꾸고, 정렬(입력순/닉네임순/딜량순)을 고를 수 있어요.</dd>
   <dt>인원 / 닉네임</dt><dd>한 사람의 기록 단위예요. 오른쪽 숫자는 그 사람의 조합 딜량 합이에요.</dd>
   <dt>조합 / 딜량 / 메모</dt><dd>조합 칸은 개수 제한 없이 추가할 수 있어요. 딜량 단위는 억이에요. 숫자만 입력하면 억으로 처리돼요(예: 12.5 → 12.5억). 메모에는 기타 내용을 적어요.</dd>
-  <dt>랩쳐 잔여량</dt><dd>랩쳐 체력(예: 500억)을 입력하고, 조합 카드 윗줄(⠿ 조합 N)을 잡고 끌어다 놓거나 ‘차감▸’을 누르면 딜량만큼 체력이 깎여요. 남은 체력과 퍼센트가 표시되고 항목마다 차감 후 체력이 나와요. 추가 시점의 값이 복사되므로, 딜량을 고쳤다면 ×로 지우고 다시 추가해 주세요.</dd>
+  <dt>랩쳐 잔여량</dt><dd>랩쳐 체력(예: 500억)을 입력하고, 조합 카드(조합·딜량·메모가 든 한 칸)를 입력칸이 아닌 부분이나 윗줄(⠿ 조합 N)로 잡고 통째로 끌어다 놓거나 ‘차감▸’을 누르면 딜량만큼 체력이 깎여요. 남은 체력과 퍼센트가 표시되고 항목마다 차감 후 체력이 나와요. 추가 시점의 값이 복사되므로, 딜량을 고쳤다면 ×로 지우고 다시 추가해 주세요.</dd>
   <dt>자동 배정</dt><dd>남은 체력을 기준으로, 이 랩쳐에 기록된 인원 중 아직 합산에 없는 사람을 추천해 채워요. 딜량이 큰 순으로 고르되 마지막은 남은 체력을 채우는 가장 작은 딜량을 골라요.</dd>
   <dt>초기화</dt><dd>랩쳐 잔여량 목록을 비워요(랩쳐 체력 값은 유지).</dd>
 </dl></section>`;
@@ -578,14 +612,7 @@ function render(){
       ${apps.length?`<div class="chips">${apps.map(a=>`<span class="chip ${edit?'has-x':''}" data-a="${a.id}">${esc(a.name)}${edit?`<button data-act="delApplicant" aria-label="${esc(a.name)} 신청 취소">×</button>`:''}</span>`).join('')}</div>`:''}
     </section>`;
 
-    /* 랩쳐 추가 (관리자) */
-    if(edit) h += `<section class="panel ${s?'':'locked'}"><h2>보스 추가</h2>
-      <div class="row" style="margin-top:10px">
-        <input type="text" id="bossName" placeholder="랩쳐 이름" style="max-width:260px" ${s?'':'disabled'}>
-        <select id="bossEl" style="width:auto" ${s?'':'disabled'}>${ELEMENTS.map(e=>`<option>${e.k}</option>`).join('')}</select>
-        <select id="bossType" style="width:auto" aria-label="랩쳐 유형" ${s?'':'disabled'}>${RTYPES.map(t=>`<option>${t}</option>`).join('')}</select>
-        <button class="primary" data-act="addBoss" ${s?'':'disabled'}>보스 추가</button>
-      </div></section>`;
+    if(isAdmin()) h += `<p class="muted" style="margin:0 0 12px">보스 추가·삭제는 상단 ‘관리자’ 탭에서 할 수 있어요.</p>`;
 
     /* 속성별 표 */
     if(s){
@@ -726,7 +753,7 @@ function rushBossCard(b){
   const r = rushRank(b), sum = r.reduce((a,x)=>a+x.d,0);
   return `<article class="boss" style="--el:${elColor(b.element)}">
     <div class="row" style="justify-content:space-between;flex-wrap:nowrap"><span class="boss-name">${esc(b.name)}</span><span class="muted">${esc(b.rtype||'')}</span>
-      <button class="ghost danger" data-act="delRBoss" data-id="${b.id}" aria-label="보스 삭제">삭제</button></div>
+      ${isAdmin()?`<button class="ghost danger" data-act="delRBoss" data-id="${b.id}" aria-label="보스 삭제">삭제</button>`:''}</div>
     <div class="muted" style="margin:4px 0 8px">참여 ${r.length}명 · 합산 ${r.length?fmtDmg(sum):'-'} · 평균 ${r.length?fmtDmg(Math.round(sum/r.length)):'-'}</div>
     ${r.length ? r.map((x,i)=>`<div class="rank-row ${i<15?'top15':''}"><span class="rank-n">${i+1}</span><span class="rank-nick">${esc(x.p.nick||'이름 없음')}</span><span class="rank-d">${fmtDmg(x.d)}</span></div>`).join('')
       : `<div class="empty-msg">딜량을 입력하면 순위가 표시돼요</div>`}</article>`;
@@ -758,11 +785,7 @@ function rushHTML(){
     <div><label for="rStart">시작일</label><input type="date" id="rStart"></div><div><label for="rEnd">종료일</label><input type="date" id="rEnd"></div>
     <button class="primary" data-act="newRush">시즌 만들기</button></div></section>`;
 
-  h += `<section class="panel ${s?'':'locked'}"><h2>솔로 레이드 보스 추가 <span class="muted">${bs.length}/${RUSH_MAX}</span></h2>
-    <div class="row" style="margin-top:10px"><input type="text" id="rBossName" placeholder="보스 이름" style="max-width:260px" ${s?'':'disabled'}>
-    <select id="rBossEl" style="width:auto" ${s?'':'disabled'}>${ELEMENTS.map(e=>`<option>${e.k}</option>`).join('')}</select>
-    <select id="rBossType" style="width:auto" aria-label="유형" ${s?'':'disabled'}><option value="">유형 없음</option>${RUSH_TYPES.map(t=>`<option>${t}</option>`).join('')}</select>
-    <button class="primary" data-act="addRBoss" ${s?'':'disabled'}>보스 추가</button></div></section>`;
+  if(adm) h += `<p class="muted" style="margin:0 0 12px">보스 추가·삭제는 상단 ‘관리자’ 탭에서 할 수 있어요.</p>`;
 
   h += `<section class="panel ${s?'':'locked'}"><div class="row" style="justify-content:space-between"><h2>개인 딜량 등록</h2>
     <select id="rushSort" style="width:auto" aria-label="정렬"><option value="input" ${state.rushSort==='input'?'selected':''}>입력순</option><option value="name" ${state.rushSort==='name'?'selected':''}>닉네임순</option></select></div>
@@ -801,7 +824,7 @@ document.addEventListener('change', ev=>{
 });
 const RUSH_HELP = `<section class="panel help"><h2>레이드 러시 설명</h2><dl>
   <dt>시즌</dt><dd>유니온 레이드와 따로 관리돼요. 관리자가 이름·기간을 넣어 만들고, 위쪽 탭이나 ‹ › 로 시즌별 기록을 넘겨 봐요.</dd>
-  <dt>솔로 레이드 보스 추가</dt><dd>보스 이름과 속성(유형은 선택)을 골라 추가해요. 시즌당 최대 ${RUSH_MAX}마리까지예요.</dd>
+  <dt>솔로 레이드 보스 추가</dt><dd>관리자 탭에서 보스 이름과 속성(유형은 선택)을 골라 추가해요. 시즌당 최대 ${RUSH_MAX}마리까지이고, 추가·삭제는 관리자만 할 수 있어요.</dd>
   <dt>개인 딜량 등록</dt><dd>인원을 추가하고 보스별 딜량을 입력해요(단위: 억). 입력하면 속성별 보스 칸의 순위와 아래 통계에 바로 반영돼요. 정렬은 입력순·닉네임순이에요.</dd>
   <dt>속성별 보스 순위</dt><dd>각 보스 카드는 딜량이 큰 순서로 나열되고, 상위 15명은 강조 표시돼요.</dd>
   <dt>TOP 3</dt><dd>보스별 최종 합산 딜량(입력된 인원의 딜량 합) 상위 3개와, 합산을 참여 인원으로 나눈 평균 딜량 상위 3개를 보여줘요.</dd>
@@ -831,6 +854,12 @@ function autoAssign(b){
   run(store.saveBoss(b));
   toast(!n ? '배정할 인원이 없어요' : rem>0 ? `${n}명 배정 · 후보 부족 (남은 ${fmtDmg(rem)})` : `${n}명 자동 배정 완료`);
 }
+/* 조합 카드(조합+딜량+메모)를 한 묶음으로 끌기: 입력칸·버튼을 누를 때는 끌기 대신 입력이 되도록 */
+document.addEventListener('pointerdown', ev=>{
+  const card = ev.target.closest?.('.combo[data-drag]'); if(!card) return;
+  card.draggable = !ev.target.closest('input,textarea,select,button');
+});
+document.addEventListener('dragend', ev=>{ ev.target.closest?.('.combo[data-drag]')?.removeAttribute('draggable'); });
 document.addEventListener('dragstart', ev=>{
   const h = ev.target.closest?.('[data-drag]'); if(!h) return;
   ev.dataTransfer.setData('text/plain', h.dataset.drag); ev.dataTransfer.effectAllowed = 'copy';
@@ -940,12 +969,14 @@ document.addEventListener('click', async ev=>{
     if(useFB) run(fb.deleteDoc(fb.doc(db,'cancelLogs',btn.dataset.id))); else persistCL();
   }
   else if(act==='addBoss'){
+    if(!isAdmin()) return toast('보스 추가·삭제는 관리자만 할 수 있어요 (관리자 로그인 필요)');
     const name = $('#bossName').value.trim();
     if(!name) return toast('랩쳐 이름을 입력해 주세요');
     const nb = {id:uid(), name, element:$('#bossEl').value, sort:'input', rtype:$('#bossType').value, entries:[], hp:0, stack:[], created:Date.now()};
-    state.bosses.push(nb); run(store.saveBoss(nb)); $('#bossName').value = '';
+    state.bosses.push(nb); run(store.saveBoss(nb)); $('#bossName').value = ''; toast(`${name} 보스를 추가했어요`);
   }
   else if(act==='delBoss'){
+    if(!isAdmin()) return toast('보스 추가·삭제는 관리자만 할 수 있어요 (관리자 로그인 필요)');
     if(!confirm(`"${b.name}" 기록을 삭제할까요?`)) return;
     state.bosses.splice(state.bosses.indexOf(b),1); run(store.deleteBoss(b.id));
   }
@@ -979,13 +1010,15 @@ document.addEventListener('click', async ev=>{
     run(rushStore.deleteSeason(id));
   }
   else if(act==='addRBoss'){
+    if(!isAdmin()) return toast('보스 추가·삭제는 관리자만 할 수 있어요 (관리자 로그인 필요)');
     if(!state.rushCurrent) return toast('시즌을 먼저 만들어 주세요');
     if(state.rushBosses.length >= RUSH_MAX) return toast(`보스는 최대 ${RUSH_MAX}마리까지 추가할 수 있어요`);
     const name = $('#rBossName').value.trim(); if(!name) return toast('보스 이름을 입력해 주세요');
     const nb = {id:uid(), name, element:$('#rBossEl').value, rtype:$('#rBossType').value, created:Date.now()};
-    state.rushBosses.push(nb); run(rushStore.saveBoss(nb)); $('#rBossName').value = '';
+    state.rushBosses.push(nb); run(rushStore.saveBoss(nb)); $('#rBossName').value = ''; toast(`${name} 보스를 추가했어요`);
   }
   else if(act==='delRBoss'){
+    if(!isAdmin()) return toast('보스 추가·삭제는 관리자만 할 수 있어요 (관리자 로그인 필요)');
     const id = btn.dataset.id, rb = state.rushBosses.find(x=>x.id===id);
     if(!rb || !confirm(`"${rb.name}" 보스와 입력된 딜량을 삭제할까요?`)) return;
     state.rushBosses.splice(state.rushBosses.indexOf(rb),1);
